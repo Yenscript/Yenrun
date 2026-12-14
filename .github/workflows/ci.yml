@@ -1,0 +1,42 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - run: dotnet restore Yenrun.sln
+      - run: dotnet build Yenrun.sln -c Release --no-restore -warnaserror
+      - run: dotnet test Yenrun.sln -c Release --no-build
+
+  smoke:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Publish single-file host
+        run: >-
+          dotnet publish src/Yenrun.Cli/Yenrun.Cli.csproj -c Release -r linux-x64
+          --self-contained true -p:PublishSingleFile=true
+          -p:IncludeNativeLibrariesForSelfExtract=true -o artifacts/publish
+      - name: Pack and run hello fixture
+        run: |
+          ./artifacts/publish/yenrun run tests/Yenrun.Tests/fixtures/hello.wasm
+          ./artifacts/publish/yenrun pack tests/Yenrun.Tests/fixtures/hello.wasm -o artifacts/hello
+          ./artifacts/hello

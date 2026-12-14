@@ -1,0 +1,99 @@
+namespace Yenrun.Core
+
+open System
+open System.IO
+open System.Text
+open Wasmtime
+
+/// Host runtime for compiled Yenscript modules. Each call creates one instance,
+/// invokes `_start` once, and disposes it; the module allocator is not reclaimed.
+module Runtime =
+    let private strictUtf8 = UTF8Encoding(false, true)
+
+    let private readHostString (caller: Caller) (ptr: int) (len: int) =
+        if ptr < 0 || len < 0 then
+            raise (TrapException("Invalid console string range"))
+
+        match caller.GetMemory("memory") with
+        | null -> raise (TrapException("Missing memory export"))
+        | memory ->
+            if int64 ptr + int64 len > memory.GetLength() then
+                raise (TrapException("Invalid console string range"))
+
+            try
+                strictUtf8.GetString(memory.GetSpan<byte>(int64 ptr, len))
+            with :? DecoderFallbackException ->
+                raise (TrapException("Invalid UTF-8 in console string"))
+
+    let private defineConsole (store: Store) (linker: Linker) (name: string) (write: string -> unit) =
+        let callback =
+            CallerAction<int, int>(fun caller ptr len ->
+                let text = readHostString caller ptr len
+                write text)
+
+        linker.DefineFunction("env", name, callback)
+
+    /// Runs one module with host console imports and resource limits.
+    /// Returns None on success or Some(error message) on failure.
+    let private runWithOption
+        (wasm: byte[] | null, fuel: int64, maxMemoryMiB: int, stdout: TextWriter, stderr: TextWriter)
+        : string option =
+        match wasm with
+        | null -> Some "not a core WebAssembly module"
+        | wasm when not (Payload.isWasm wasm) -> Some "not a core WebAssembly module"
+        | wasm ->
+            try
+                let config = new Config()
+                config.WithFuelConsumption(true) |> ignore
+
+                // .NET 9+ apphosts opt into hardware shadow stacks (Intel CET) on
+                // Windows. Wasmtime signal-based trap recovery is incompatible with
+                // that and terminates the process; explicit checks are required.
+                config.WithSignalsBasedTraps(false) |> ignore
+
+                use engine = new Engine(config)
+                let module' = Module.FromBytes(engine, "program", ReadOnlySpan<byte>(wasm))
+                use store = new Store(engine)
+
+                store.SetLimits(
+                    Nullable<int64>(int64 maxMemoryMiB * 1024L * 1024L),
+                    Nullable<uint32>(),
+                    Nullable<int64>(),
+                    Nullable<int64>(),
+                    Nullable<int64>()
+                )
+
+                store.Fuel <- uint64 fuel
+
+                use linker = new Linker(engine)
+                defineConsole store linker "console_print" (fun text -> stdout.WriteLine text)
+                defineConsole store linker "console_warning" (fun text -> stderr.WriteLine("warning: " + text))
+                defineConsole store linker "console_error" (fun text -> stderr.WriteLine("error: " + text))
+
+                let instance = linker.Instantiate(store, module')
+                let start = instance.GetAction("_start")
+
+                if isNull start then
+                    Some "module has no _start export"
+                else
+                    start.Invoke()
+                    None
+            with
+            | :? TrapException as trap ->
+                if trap.Type = TrapCode.OutOfFuel then
+                    Some "Wasm trap: out of fuel"
+                else
+                    Some("Wasm trap: " + trap.Message.ReplaceLineEndings(" ").Trim())
+            | error -> Some("host error: " + error.Message.ReplaceLineEndings(" ").Trim())
+
+    /// Runs one module with explicit streams. Null result means success.
+    let runWith
+        (wasm: byte[] | null, fuel: int64, maxMemoryMiB: int, stdout: TextWriter, stderr: TextWriter)
+        : string | null =
+        match runWithOption (wasm, fuel, maxMemoryMiB, stdout, stderr) with
+        | Some error -> error
+        | None -> null
+
+    /// Runs one module with the process console streams. Null result means success.
+    let run (wasm: byte[] | null, fuel: int64, maxMemoryMiB: int) : string | null =
+        runWith (wasm, fuel, maxMemoryMiB, Console.Out, Console.Error)

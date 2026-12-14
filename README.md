@@ -1,0 +1,97 @@
+# Yenrun
+
+A small test host for [Yenscript](https://github.com/CopperIron8/Yenscript) WebAssembly modules.
+
+- `Yenrun.Core` (F#) embeds Wasmtime and runs one module instance.
+- `Yenrun.Cli` (C#) is the `yenrun` command: it runs `.wasm` files and **packs a
+  host executable + wasm module into a single executable** that runs the module
+  when started.
+
+Licensed under the MIT License. This is a test host, not a production runtime.
+
+## Requirements
+
+- .NET 10 SDK to build.
+- No WABT or WASI at runtime; the wasm module is supplied by the Yenscript
+  compiler.
+
+## Build and test
+
+```sh
+dotnet restore Yenrun.sln
+dotnet build Yenrun.sln -c Release -warnaserror
+dotnet test Yenrun.sln -c Release --no-build
+```
+
+## Run a module
+
+```sh
+dotnet run --project src/Yenrun.Cli -c Release -- run hello.wasm
+```
+
+Options:
+
+- `--fuel N` — fuel budget for the single `_start` call (default `1000000`);
+- `--max-memory-mib N` — linear memory ceiling (default `64`).
+
+Exit code is `0` on success and `1` when instantiation, execution, or a trap
+fails. `console_print` goes to stdout; `console_warning` and `console_error`
+go to stderr with a `warning: ` / `error: ` prefix.
+
+## Pack a module into an executable
+
+Build a self-contained single-file host first, then use it to pack modules:
+
+```sh
+dotnet publish src/Yenrun.Cli/Yenrun.Cli.csproj -c Release -r win-x64 \
+  --self-contained true -p:PublishSingleFile=true \
+  -p:IncludeNativeLibrariesForSelfExtract=true -o artifacts/publish/win-x64
+
+artifacts/publish/win-x64/yenrun.exe pack hello.wasm -o hello.exe
+./hello.exe
+```
+
+On Linux/macOS use the matching runtime identifier (`linux-x64`, `osx-arm64`, ...)
+and a host without the `.exe` suffix. `pack` appends the wasm module to a copy of
+the current host; the packed program is standalone and does not need the `.wasm`
+file, the .NET runtime, or `yenrun` beside it.
+
+`pack` refuses to use a framework-dependent host (one that needs a side-by-side
+`.dll`); pass `--host <path-to-single-file-yenrun>` to pack from another build.
+Packed programs read `YENRUN_FUEL` and `YENRUN_MAX_MEMORY_MIB` from the
+environment if they are set to positive integers.
+
+`yenrun info <file>` reports whether a file carries an embedded module.
+
+## Payload format
+
+The packed executable is the host bytes followed by the wasm module, an 8-byte
+little-endian wasm length, and the 8-byte ASCII magic `YENRUN01` at the very end.
+Packing strips a previous payload first, so repacking is safe. The host reads the
+trailer from its own executable, checks the length, and runs the slice.
+
+## Host contract
+
+A module must:
+
+- import `env.console_print`, `env.console_warning`, `env.console_error` as
+  `(i32 ptr, i32 byteLength) -> ()` (only the imports actually declared are
+  required by Wasmtime; Yenrun always provides these three);
+- export `memory` and `_start() -> ()`.
+
+`_start` is invoked exactly once. The instance is discarded afterwards; Yenrun
+has no WASI, no filesystem/network capabilities, no garbage collector, and no
+source mapping yet. Modules that import additional package functions will fail
+to instantiate with a missing-import error. Memory and fuel limits are enforced
+by the store; a trap or out-of-fuel condition is reported on stderr with exit
+code `1` and the instance is not reused.
+
+## Tests
+
+`tests/Yenrun.Tests/fixtures` contains small wasm modules compiled with Yenscript and WABT
+1.0.42: `hello.wasm` (console output), `trap.wasm` (integer division trap), and
+`loop.wasm` (infinite loop for the fuel limit).
+
+## License
+
+[MIT](LICENSE). Copyright (c) 2026 CopperIron8.

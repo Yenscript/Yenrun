@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Wasmtime" Version="50.0.1" />
+    <Compile Include="Payload.fs" />
+    <Compile Include="Runtime.fs" />
+  </ItemGroup>
+</Project>
