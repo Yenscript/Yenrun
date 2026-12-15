@@ -19,6 +19,9 @@
 
   (func (export "_start"))
 
+  (func (export "noop") (result i32)
+    i32.const 0)
+
   (func (export "discard") (result i32)
     call $new_object
     drop

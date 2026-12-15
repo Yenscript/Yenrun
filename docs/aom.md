@@ -173,6 +173,27 @@ AOM provides host root sets, which are the primitive a host uses to model them:
 - `yenrun run` runs `_start` once and has no host root API; for host-driven
   long-running/AOM sessions use `Yenrun.Core.AomSession`.
 
+## Implementation optimizations
+
+The hot path avoids the main allocations and repeated lookups:
+
+- Exports are invoked through cached typed Wasmtime delegates (`Func<int,...>` /
+  `Action<...>`) instead of looking up a `Function` and building `ValueBox`
+  arrays on every call.
+- Strong references inside objects/arrays are stored as slot indices; handles
+  are resolved only at the ABI boundary. A small direct-mapped handle→slot cache
+  validates live handles; destruction invalidates its entries.
+- Strong-cycle checks reuse a stack and mark array; destruction uses a reusable
+  work stack. Neither operation allocates a new collection per field write.
+- Slot objects and their field arrays are retained and cleared on reuse rather
+  than reallocated for each object.
+- Temporary-handle tracking and call scopes are reused across invocations.
+
+For the 1,000,000-step AOM benchmark, the optimized implementation is roughly
+2.2× faster than the initial reference-counting implementation (~1.29 s → ~0.58 s
+on the development machine), while retaining bounded memory and immediate
+destruction semantics.
+
 ## Benchmark against the current Yenrun path
 
 Run:
@@ -182,6 +203,9 @@ dotnet run --project benchmarks/AomBenchmark/AomBenchmark.csproj -c Release -- l
 dotnet run --project benchmarks/AomBenchmark/AomBenchmark.csproj -c Release -- aom
 ```
 
+`alloc` and `noop` are optional diagnostic modes that measure one-handle
+allocation and bare export-invocation overhead.
+
 The benchmark uses 1,000,000 iterations. `legacy` runs a Yenscript-compiled loop
 that allocates two linear-memory tables per iteration and never frees them until
 the instance ends; `aom` runs an `AomSession` loop that creates a two-object
@@ -189,25 +213,28 @@ weak/strong cycle under a rooted object on every iteration, releases the returne
 handle, and reuses AOM storage.
 
 Measured on the development machine (Windows x64, .NET 10, Wasmtime 50.0.1; the
-numbers are machine-dependent):
+numbers are machine-dependent; elapsed is a median of three runs):
 
 | Metric | Legacy `Runtime.run` | AOM `AomSession` |
 | --- | --- | --- |
 | Iterations | 1,000,000 | 1,000,000 |
-| Elapsed | ~104 ms | ~1,292 ms |
-| Peak working set | 94.4 MB | 42.5 MB |
-| Working set after | 31.4 MB | 42.5 MB |
-| AOM live objects / heap | n/a | 3 objects / 104 bytes |
+| Elapsed | ~104 ms | ~584 ms |
+| Peak working set | 95.7 MB | 43.3 MB |
+| Working set after | 32.7 MB | 43.3 MB |
+| AOM live objects / heap | n/a | 3 objects / 108 bytes |
 | Allocated handles / destroyed | n/a | 2,000,001 / 1,999,998 |
 | Reused slots | n/a | 1,999,996 (5 slots total) |
 
+For reference, the optimized diagnostic modes measure ~96 ms for 1,000,000
+bare (`noop`) export invocations and ~276 ms for 1,000,000
+`new_object`+release round trips.
+
 Interpretation: AOM deliberately trades throughput for deterministic memory use:
-each AOM operation crosses the Wasm host-import boundary and strong-cycle checks
-traverse the graph, while the legacy loop keeps allocations inside Wasm. The
-legacy linear-memory workload grows with the loop; AOM memory stays bounded
-(5 slots, 3 live objects, 104 heap bytes) after two million creations. These
-numbers are a microbenchmark, not a general-purpose runtime or memory-manager
-comparison.
+each AOM operation crosses the Wasm host-import boundary, while the legacy loop
+keeps allocations inside Wasm. The legacy linear-memory workload grows with the
+loop; AOM memory stays bounded (5 slots, 3 live objects, 108 heap bytes) after
+two million creations. These numbers are a microbenchmark, not a general-purpose
+runtime or memory-manager comparison.
 
 ## Tests
 

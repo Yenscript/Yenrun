@@ -42,6 +42,54 @@ if (mode == "aom")
         $"heapBytes={stats.HeapBytes} workingSetBefore={workingSetBefore} " +
         $"workingSetAfter={process.WorkingSet64} peakWorkingSet={process.PeakWorkingSet64}"));
 }
+else if (mode == "noop")
+{
+    using var session = new AomSession(
+        File.ReadAllBytes(Path.Combine(fixtureDirectory, "aom-api.wasm")),
+        10_000_000_000,
+        256,
+        10_000,
+        TextWriter.Null,
+        TextWriter.Null);
+    var stopwatch = Stopwatch.StartNew();
+
+    for (var i = 0; i < Iterations; i++)
+        session.Invoke("noop", []);
+
+    stopwatch.Stop();
+    process.Refresh();
+    Console.WriteLine(string.Create(
+        CultureInfo.InvariantCulture,
+        $"mode=noop iterations={Iterations} elapsedMs={stopwatch.Elapsed.TotalMilliseconds:F1} " +
+        $"workingSetBefore={workingSetBefore} workingSetAfter={process.WorkingSet64} peakWorkingSet={process.PeakWorkingSet64}"));
+}
+else if (mode == "alloc")
+{
+    using var session = new AomSession(
+        File.ReadAllBytes(Path.Combine(fixtureDirectory, "aom-api.wasm")),
+        10_000_000_000,
+        256,
+        10_000,
+        TextWriter.Null,
+        TextWriter.Null);
+    var heap = session.Heap;
+    var stopwatch = Stopwatch.StartNew();
+
+    for (var i = 0; i < Iterations; i++)
+    {
+        var handle = session.InvokeHandle("new_object", []);
+        heap.Release(handle);
+    }
+
+    stopwatch.Stop();
+    var stats = heap.Stats;
+    process.Refresh();
+    Console.WriteLine(string.Create(
+        CultureInfo.InvariantCulture,
+        $"mode=alloc iterations={Iterations} elapsedMs={stopwatch.Elapsed.TotalMilliseconds:F1} " +
+        $"live={stats.LiveObjects} slots={stats.SlotsAllocated} reused={stats.SlotsReused} " +
+        $"workingSetBefore={workingSetBefore} workingSetAfter={process.WorkingSet64} peakWorkingSet={process.PeakWorkingSet64}"));
+}
 else if (mode == "legacy")
 {
     var stopwatch = Stopwatch.StartNew();
@@ -62,7 +110,7 @@ else if (mode == "legacy")
 }
 else
 {
-    Console.Error.WriteLine("usage: aom-benchmark [aom|legacy]");
+    Console.Error.WriteLine("usage: aom-benchmark [aom|legacy|alloc|noop]");
     return 2;
 }
 

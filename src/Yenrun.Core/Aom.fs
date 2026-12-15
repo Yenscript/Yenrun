@@ -18,7 +18,10 @@ type AomStats =
 type private AomSlot() =
     member val Kind = 0 with get, set
     member val RefCount = 0 with get, set
+    member val Handle = 0 with get, set
+    /// Strong references are stored as slot index + 1; 0 means null.
     member val Fields = ResizeArray<int>() with get, set
+    /// Weak references are stored as handles; handles are never reused.
     member val WeakFields = ResizeArray<int>() with get, set
     member val Bytes: byte[] = Array.empty with get, set
 
@@ -35,11 +38,18 @@ type AomHeap(maxObjects: int) =
     let tempHandles = ResizeArray<int>()
     let maxFieldsPerObject = 1_000_000
     let maxArrayLength = 1_000_000
+    let handleCacheSize = 1024
+    let handleCacheKeys = Array.zeroCreate<int> handleCacheSize
+    let handleCacheSlots = Array.zeroCreate<int> handleCacheSize
+    let visitMarks = ResizeArray<int>()
+    let visitStack = ResizeArray<int>()
+    let pendingDestroy = Stack<int>()
     let mutable nextHandle = 1
     let mutable totalAllocated = 0
     let mutable totalDestroyed = 0
     let mutable slotsReused = 0
     let mutable callDepth = 0
+    let mutable visitStamp = 0
 
     do
         if maxObjects <= 0 then
@@ -51,13 +61,23 @@ type AomHeap(maxObjects: int) =
         if handle <= 0 then
             fail ("null or invalid handle " + string handle)
 
-        match handleToSlot.TryGetValue handle with
-        | true, index -> index
-        | _ -> fail ("invalid or destroyed handle " + string handle)
+        let cacheIndex = handle &&& (handleCacheSize - 1)
 
-    let validateValue (value: int) =
-        if value <> 0 then
-            slotIndex value |> ignore
+        if handleCacheKeys.[cacheIndex] = handle then
+            handleCacheSlots.[cacheIndex]
+        else
+            match handleToSlot.TryGetValue handle with
+            | true, index ->
+                handleCacheKeys.[cacheIndex] <- handle
+                handleCacheSlots.[cacheIndex] <- index
+                index
+            | _ -> fail ("invalid or destroyed handle " + string handle)
+
+    let valueIndex (value: int) =
+        if value = 0 then
+            -1
+        else
+            slotIndex value
 
     let slotOfKind (handle: int) (kind: int) =
         let index = slotIndex handle
@@ -68,18 +88,20 @@ type AomHeap(maxObjects: int) =
 
         index
 
-    let retainHandle (handle: int) =
-        let index = slotIndex handle
+    let retainIndex (index: int) =
         let slot = slots.[index]
 
         if slot.RefCount = Int32.MaxValue then
             fail "reference count overflow"
 
         slot.RefCount <- slot.RefCount + 1
+
+    let retainHandle (handle: int) =
+        let index = slotIndex handle
+        retainIndex index
         handle
 
-    let releaseHandle (handle: int) =
-        let index = slotIndex handle
+    let releaseIndex (index: int) =
         let slot = slots.[index]
 
         if slot.RefCount <= 0 then
@@ -88,65 +110,84 @@ type AomHeap(maxObjects: int) =
         slot.RefCount <- slot.RefCount - 1
 
         if slot.RefCount = 0 then
-            let pending = Stack<int>()
-            pending.Push handle
+            pendingDestroy.Clear()
+            pendingDestroy.Push index
 
-            while pending.Count > 0 do
-                let current = pending.Pop()
+            while pendingDestroy.Count > 0 do
+                let currentIndex = pendingDestroy.Pop()
+                let currentSlot = slots.[currentIndex]
 
-                match handleToSlot.TryGetValue current with
-                | true, currentIndex ->
-                    let currentSlot = slots.[currentIndex]
+                if currentSlot.RefCount = 0 then
+                    let currentHandle = currentSlot.Handle
+                    let childCount = currentSlot.Fields.Count
+                    handleToSlot.Remove currentHandle |> ignore
+                    let cacheIndex = currentHandle &&& (handleCacheSize - 1)
 
-                    if currentSlot.RefCount = 0 then
-                        handleToSlot.Remove current |> ignore
-                        let children = currentSlot.Fields
-                        currentSlot.Kind <- -1
-                        currentSlot.Fields <- ResizeArray<int>()
-                        currentSlot.WeakFields <- ResizeArray<int>()
-                        currentSlot.Bytes <- Array.empty
-                        freeSlots.Push currentIndex
-                        totalDestroyed <- totalDestroyed + 1
+                    if handleCacheKeys.[cacheIndex] = currentHandle then
+                        handleCacheKeys.[cacheIndex] <- 0
 
-                        for child in children do
-                            if child <> 0 then
-                                match handleToSlot.TryGetValue child with
-                                | true, childIndex ->
-                                    let childSlot = slots.[childIndex]
+                    currentSlot.Kind <- -1
+                    currentSlot.Handle <- 0
+                    currentSlot.WeakFields.Clear()
+                    currentSlot.Bytes <- Array.empty
+                    freeSlots.Push currentIndex
+                    totalDestroyed <- totalDestroyed + 1
 
-                                    if childSlot.RefCount <= 0 then
-                                        fail "reference count underflow"
+                    for childPosition in 0 .. childCount - 1 do
+                        let encoded = currentSlot.Fields.[childPosition]
 
-                                    childSlot.RefCount <- childSlot.RefCount - 1
+                        if encoded <> 0 then
+                            let childIndex = encoded - 1
+                            let childSlot = slots.[childIndex]
 
-                                    if childSlot.RefCount = 0 then
-                                        pending.Push child
-                                | _ -> fail "dangling strong reference"
-                | _ -> ()
+                            if childSlot.RefCount <= 0 then
+                                fail "reference count underflow"
 
-    let wouldCreateStrongCycle (owner: int) (value: int) =
-        if value = 0 then
+                            childSlot.RefCount <- childSlot.RefCount - 1
+
+                            if childSlot.RefCount = 0 then
+                                pendingDestroy.Push childIndex
+
+                    currentSlot.Fields.Clear()
+
+    let wouldCreateStrongCycle (ownerIndex: int) (valueSlotIndex: int) =
+        if valueSlotIndex < 0 then
             false
-        elif value = owner then
+        elif valueSlotIndex = ownerIndex then
             true
         else
-            let visited = HashSet<int>()
-            let pending = Stack<int>()
-            pending.Push value
+            visitStamp <- visitStamp + 1
+
+            if visitStamp = Int32.MaxValue then
+                for index in 0 .. visitMarks.Count - 1 do
+                    visitMarks.[index] <- 0
+
+                visitStamp <- 1
+
+            visitStack.Clear()
+            visitMarks.[valueSlotIndex] <- visitStamp
+            visitStack.Add valueSlotIndex
             let mutable found = false
 
-            while pending.Count > 0 && not found do
-                let current = pending.Pop()
+            while visitStack.Count > 0 && not found do
+                let position = visitStack.Count - 1
+                let index = visitStack.[position]
+                visitStack.RemoveAt position
 
-                if current = owner then
+                if index = ownerIndex then
                     found <- true
-                elif visited.Add current then
-                    match handleToSlot.TryGetValue current with
-                    | true, index ->
-                        for child in slots.[index].Fields do
-                            if child <> 0 && not (visited.Contains child) then
-                                pending.Push child
-                    | _ -> ()
+                else
+                    let fields = slots.[index].Fields
+
+                    for childPosition in 0 .. fields.Count - 1 do
+                        let encoded = fields.[childPosition]
+
+                        if encoded <> 0 then
+                            let childIndex = encoded - 1
+
+                            if visitMarks.[childIndex] <> visitStamp then
+                                visitMarks.[childIndex] <- visitStamp
+                                visitStack.Add childIndex
 
             found
 
@@ -160,25 +201,33 @@ type AomHeap(maxObjects: int) =
             else
                 slots.Count, false
 
-        if reused then
-            let slot = slots.[index]
-            slot.Kind <- kind
-            slot.RefCount <- 1
-            slot.Fields <- ResizeArray<int>()
-            slot.WeakFields <- ResizeArray<int>()
-            slot.Bytes <- Array.empty
-        else
-            let slot = AomSlot()
-            slot.Kind <- kind
-            slot.RefCount <- 1
-            slots.Add slot
+        let slot =
+            if reused then
+                let existing = slots.[index]
+                existing.Kind <- kind
+                existing.RefCount <- 1
+                existing.Bytes <- Array.empty
+                existing.Fields.Clear()
+                existing.WeakFields.Clear()
+                existing
+            else
+                let created = AomSlot()
+                created.Kind <- kind
+                created.RefCount <- 1
+                slots.Add created
+                visitMarks.Add 0
+                created
 
         if nextHandle = Int32.MaxValue then
             fail "handle space exhausted"
 
         let handle = nextHandle
         nextHandle <- nextHandle + 1
+        slot.Handle <- handle
         handleToSlot.Add(handle, index)
+        let cacheIndex = handle &&& (handleCacheSize - 1)
+        handleCacheKeys.[cacheIndex] <- handle
+        handleCacheSlots.[cacheIndex] <- index
         totalAllocated <- totalAllocated + 1
 
         if reused then
@@ -205,7 +254,7 @@ type AomHeap(maxObjects: int) =
         handle
 
     member _.Retain(handle: int) = retainHandle handle
-    member _.Release(handle: int) = releaseHandle handle
+    member _.Release(handle: int) = releaseIndex (slotIndex handle)
 
     member _.SetField(objectHandle: int, index: int, value: int) =
         if index < 0 then
@@ -214,11 +263,11 @@ type AomHeap(maxObjects: int) =
         if index >= maxFieldsPerObject then
             fail "field index too large"
 
-        validateValue value
-        let slotIndex = slotOfKind objectHandle 0
-        let slot = slots.[slotIndex]
+        let targetIndex = valueIndex value
+        let objectIndex = slotOfKind objectHandle 0
+        let slot = slots.[objectIndex]
 
-        if value <> 0 && wouldCreateStrongCycle objectHandle value then
+        if wouldCreateStrongCycle objectIndex targetIndex then
             fail "strong reference cycle; use set_weak_field"
 
         while slot.Fields.Count <= index do
@@ -226,30 +275,32 @@ type AomHeap(maxObjects: int) =
 
         let previous = slot.Fields.[index]
 
-        if value <> 0 then
-            retainHandle value |> ignore
+        if targetIndex >= 0 then
+            retainIndex targetIndex
 
-        slot.Fields.[index] <- value
+        slot.Fields.[index] <- (if targetIndex >= 0 then targetIndex + 1 else 0)
 
         if previous <> 0 then
-            releaseHandle previous
+            releaseIndex (previous - 1)
 
     member _.GetField(objectHandle: int, index: int) : int =
         if index < 0 then
             fail "negative field index"
 
-        let slotIndex = slotOfKind objectHandle 0
-        let slot = slots.[slotIndex]
+        let objectIndex = slotOfKind objectHandle 0
+        let slot = slots.[objectIndex]
 
         if index >= slot.Fields.Count then
             0
         else
-            let value = slot.Fields.[index]
+            let encoded = slot.Fields.[index]
 
-            if value <> 0 then
-                retainHandle value |> ignore
-
-            value
+            if encoded = 0 then
+                0
+            else
+                let childIndex = encoded - 1
+                retainIndex childIndex
+                slots.[childIndex].Handle
 
     member _.SetWeakField(objectHandle: int, index: int, value: int) =
         if index < 0 then
@@ -258,9 +309,9 @@ type AomHeap(maxObjects: int) =
         if index >= maxFieldsPerObject then
             fail "weak field index too large"
 
-        validateValue value
-        let slotIndex = slotOfKind objectHandle 0
-        let slot = slots.[slotIndex]
+        valueIndex value |> ignore
+        let objectIndex = slotOfKind objectHandle 0
+        let slot = slots.[objectIndex]
 
         while slot.WeakFields.Count <= index do
             slot.WeakFields.Add 0
@@ -271,8 +322,8 @@ type AomHeap(maxObjects: int) =
         if index < 0 then
             fail "negative weak field index"
 
-        let slotIndex = slotOfKind objectHandle 0
-        let slot = slots.[slotIndex]
+        let objectIndex = slotOfKind objectHandle 0
+        let slot = slots.[objectIndex]
 
         if index >= slot.WeakFields.Count then
             0
@@ -280,95 +331,96 @@ type AomHeap(maxObjects: int) =
             let value = slot.WeakFields.[index]
 
             if value <> 0 then
-                if handleToSlot.ContainsKey value then
-                    retainHandle value |> ignore
+                match handleToSlot.TryGetValue value with
+                | true, targetIndex ->
+                    retainIndex targetIndex
                     value
-                else
+                | _ ->
                     slot.WeakFields.[index] <- 0
                     0
             else
                 0
 
     member _.ArrayPush(arrayHandle: int, value: int) =
-        validateValue value
-        let slotIndex = slotOfKind arrayHandle 1
-        let slot = slots.[slotIndex]
+        let targetIndex = valueIndex value
+        let arrayIndex = slotOfKind arrayHandle 1
+        let slot = slots.[arrayIndex]
 
         if slot.Fields.Count >= maxArrayLength then
             fail "array length limit exceeded"
 
-        if value <> 0 && wouldCreateStrongCycle arrayHandle value then
+        if wouldCreateStrongCycle arrayIndex targetIndex then
             fail "strong reference cycle; use a weak object field"
 
-        if value <> 0 then
-            retainHandle value |> ignore
+        if targetIndex >= 0 then
+            retainIndex targetIndex
 
-        slot.Fields.Add value
+        slot.Fields.Add(if targetIndex >= 0 then targetIndex + 1 else 0)
 
     member _.ArrayGet(arrayHandle: int, index: int) : int =
         if index < 0 then
             fail "negative array index"
 
-        let slotIndex = slotOfKind arrayHandle 1
-        let slot = slots.[slotIndex]
+        let arrayIndex = slotOfKind arrayHandle 1
+        let slot = slots.[arrayIndex]
 
         if index >= slot.Fields.Count then
             fail "array index out of range"
 
-        let value = slot.Fields.[index]
+        let encoded = slot.Fields.[index]
 
-        if value <> 0 then
-            retainHandle value |> ignore
-
-        value
+        if encoded = 0 then
+            0
+        else
+            let childIndex = encoded - 1
+            retainIndex childIndex
+            slots.[childIndex].Handle
 
     member _.ArraySet(arrayHandle: int, index: int, value: int) =
         if index < 0 then
             fail "negative array index"
 
-        validateValue value
-        let slotIndex = slotOfKind arrayHandle 1
-        let slot = slots.[slotIndex]
+        let targetIndex = valueIndex value
+        let arrayIndex = slotOfKind arrayHandle 1
+        let slot = slots.[arrayIndex]
 
         if index >= slot.Fields.Count then
             fail "array index out of range"
 
-        if value <> 0 && wouldCreateStrongCycle arrayHandle value then
+        if wouldCreateStrongCycle arrayIndex targetIndex then
             fail "strong reference cycle; use a weak object field"
 
         let previous = slot.Fields.[index]
 
-        if value <> 0 then
-            retainHandle value |> ignore
+        if targetIndex >= 0 then
+            retainIndex targetIndex
 
-        slot.Fields.[index] <- value
+        slot.Fields.[index] <- (if targetIndex >= 0 then targetIndex + 1 else 0)
 
         if previous <> 0 then
-            releaseHandle previous
+            releaseIndex (previous - 1)
 
     member _.ArrayLength(arrayHandle: int) : int =
-        let slotIndex = slotOfKind arrayHandle 1
-        slots.[slotIndex].Fields.Count
+        let arrayIndex = slotOfKind arrayHandle 1
+        slots.[arrayIndex].Fields.Count
 
     member _.StringLength(stringHandle: int) : int =
-        let slotIndex = slotOfKind stringHandle 2
-        slots.[slotIndex].Bytes.Length
+        let index = slotOfKind stringHandle 2
+        slots.[index].Bytes.Length
 
     member _.StringByte(stringHandle: int, index: int) : int =
         if index < 0 then
             fail "negative string index"
 
-        let slotIndex = slotOfKind stringHandle 2
-        let bytes = slots.[slotIndex].Bytes
+        let stringIndex = slotOfKind stringHandle 2
+        let bytes = slots.[stringIndex].Bytes
 
         if index >= bytes.Length then
             fail "string index out of range"
 
         int bytes.[index]
 
-    member _.Kind(handle: int) : int =
-        let index = slotIndex handle
-        slots.[index].Kind
+    member _.Kind(handle: int) : int = slots.[slotIndex handle].Kind
 
     member this.CreateRootSet() : AomRootSet =
         let rootSet = AomRootSet(this)
@@ -380,7 +432,13 @@ type AomHeap(maxObjects: int) =
 
         for KeyValue(_, index) in handleToSlot do
             let slot = slots.[index]
-            heapBytes <- heapBytes + 32L + int64 slot.Fields.Count * 4L + int64 slot.Bytes.Length
+
+            heapBytes <-
+                heapBytes
+                + 32L
+                + int64 slot.Fields.Count * 4L
+                + int64 slot.WeakFields.Count * 4L
+                + int64 slot.Bytes.Length
 
         { LiveObjects = handleToSlot.Count
           SlotsAllocated = slots.Count
@@ -411,7 +469,7 @@ type AomHeap(maxObjects: int) =
             resultHandle
         finally
             for handle in tempHandles do
-                releaseHandle handle
+                releaseIndex (slotIndex handle)
 
             tempHandles.Clear()
             callDepth <- callDepth - 1
@@ -425,11 +483,18 @@ type AomHeap(maxObjects: int) =
         freeSlots.Clear()
         slots.Clear()
         tempHandles.Clear()
+        visitMarks.Clear()
+        visitStack.Clear()
+        pendingDestroy.Clear()
+        visitStamp <- 0
         nextHandle <- 1
         totalAllocated <- 0
         totalDestroyed <- 0
         slotsReused <- 0
         callDepth <- 0
+
+        for index in 0 .. handleCacheSize - 1 do
+            handleCacheKeys.[index] <- 0
 
     member internal _.ValidateRootHandle(handle: int) = slotIndex handle |> ignore
 

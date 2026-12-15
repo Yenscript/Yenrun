@@ -1,6 +1,9 @@
+#nowarn "3265"
+
 namespace Yenrun.Core
 
 open System
+open System.Collections.Generic
 open System.IO
 open Wasmtime
 
@@ -51,6 +54,95 @@ type AomSession(wasm: byte[], fuel: int64, maxMemoryMiB: int, maxObjects: int, s
             heap.EndCall(0) |> ignore
             reraise ()
 
+    let fns0 = Dictionary<string, Func<int>>()
+    let fns1 = Dictionary<string, Func<int, int>>()
+    let fns2 = Dictionary<string, Func<int, int, int>>()
+    let fns3 = Dictionary<string, Func<int, int, int, int>>()
+    let actions0 = Dictionary<string, Action>()
+    let actions1 = Dictionary<string, Action<int>>()
+    let actions2 = Dictionary<string, Action<int, int>>()
+    let actions3 = Dictionary<string, Action<int, int, int>>()
+
+    let get0 (name: string) =
+        match fns0.TryGetValue name with
+        | true, fn -> fn
+        | _ ->
+            match instance.GetFunction<int>(name) with
+            | null -> raise (ArgumentException("unknown export: " + name))
+            | fn ->
+                fns0.[name] <- fn
+                fn
+
+    let get1 (name: string) =
+        match fns1.TryGetValue name with
+        | true, fn -> fn
+        | _ ->
+            match instance.GetFunction<int, int>(name) with
+            | null -> raise (ArgumentException("unknown export: " + name))
+            | fn ->
+                fns1.[name] <- fn
+                fn
+
+    let get2 (name: string) =
+        match fns2.TryGetValue name with
+        | true, fn -> fn
+        | _ ->
+            match instance.GetFunction<int, int, int>(name) with
+            | null -> raise (ArgumentException("unknown export: " + name))
+            | fn ->
+                fns2.[name] <- fn
+                fn
+
+    let get3 (name: string) =
+        match fns3.TryGetValue name with
+        | true, fn -> fn
+        | _ ->
+            match instance.GetFunction<int, int, int, int>(name) with
+            | null -> raise (ArgumentException("unknown export: " + name))
+            | fn ->
+                fns3.[name] <- fn
+                fn
+
+    let getAction0 (name: string) =
+        match actions0.TryGetValue name with
+        | true, action -> action
+        | _ ->
+            match instance.GetAction(name) with
+            | null -> raise (ArgumentException("unknown export: " + name))
+            | action ->
+                actions0.[name] <- action
+                action
+
+    let getAction1 (name: string) =
+        match actions1.TryGetValue name with
+        | true, action -> action
+        | _ ->
+            match instance.GetAction<int>(name) with
+            | null -> raise (ArgumentException("unknown export: " + name))
+            | action ->
+                actions1.[name] <- action
+                action
+
+    let getAction2 (name: string) =
+        match actions2.TryGetValue name with
+        | true, action -> action
+        | _ ->
+            match instance.GetAction<int, int>(name) with
+            | null -> raise (ArgumentException("unknown export: " + name))
+            | action ->
+                actions2.[name] <- action
+                action
+
+    let getAction3 (name: string) =
+        match actions3.TryGetValue name with
+        | true, action -> action
+        | _ ->
+            match instance.GetAction<int, int, int>(name) with
+            | null -> raise (ArgumentException("unknown export: " + name))
+            | action ->
+                actions3.[name] <- action
+                action
+
     member _.Heap = heap
 
     member _.Start() =
@@ -76,26 +168,12 @@ type AomSession(wasm: byte[], fuel: int64, maxMemoryMiB: int, maxObjects: int, s
         if isNull (box args) then
             invalidArg "args" "must not be null"
 
-        match instance.GetFunction(name) with
-        | null -> raise (ArgumentException("unknown export: " + name))
-        | fn ->
-            let boxes =
-                match args.Length with
-                | 0 -> [||]
-                | 1 -> [| ValueBox.op_Implicit args.[0] |]
-                | 2 -> [| ValueBox.op_Implicit args.[0]; ValueBox.op_Implicit args.[1] |]
-                | 3 -> [| ValueBox.op_Implicit args.[0]; ValueBox.op_Implicit args.[1]; ValueBox.op_Implicit args.[2] |]
-                | _ -> raise (ArgumentException("AomSession.Invoke supports between 0 and 3 i32 arguments"))
-
-            match fn.Invoke(boxes) with
-            | null -> raise (InvalidOperationException("export does not return a value: " + name))
-            | :? int as value -> value
-            | value ->
-                raise (
-                    InvalidOperationException(
-                        "export does not return exactly one i32 value: " + name + " (" + value.GetType().FullName + ")"
-                    )
-                )
+        match args.Length with
+        | 0 -> (get0 name).Invoke()
+        | 1 -> (get1 name).Invoke(args.[0])
+        | 2 -> (get2 name).Invoke(args.[0], args.[1])
+        | 3 -> (get3 name).Invoke(args.[0], args.[1], args.[2])
+        | _ -> raise (ArgumentException("AomSession.Invoke supports between 0 and 3 i32 arguments"))
 
     /// Invokes an export returning a plain i32 (for example a length or byte).
     member this.Invoke(name: string, args: int[]) : int =
@@ -138,26 +216,20 @@ type AomSession(wasm: byte[], fuel: int64, maxMemoryMiB: int, maxObjects: int, s
         if isNull (box args) then
             invalidArg "args" "must not be null"
 
-        match instance.GetFunction(name) with
-        | null -> raise (ArgumentException("unknown export: " + name))
-        | fn ->
-            let boxes =
-                match args.Length with
-                | 0 -> [||]
-                | 1 -> [| ValueBox.op_Implicit args.[0] |]
-                | 2 -> [| ValueBox.op_Implicit args.[0]; ValueBox.op_Implicit args.[1] |]
-                | 3 -> [| ValueBox.op_Implicit args.[0]; ValueBox.op_Implicit args.[1]; ValueBox.op_Implicit args.[2] |]
-                | _ -> raise (ArgumentException("AomSession.InvokeVoid supports between 0 and 3 i32 arguments"))
+        heap.BeginCall()
 
-            heap.BeginCall()
-
-            try
-                fn.Invoke(boxes) |> ignore
-            with error ->
-                heap.EndCall(0) |> ignore
-                reraise ()
-
+        try
+            match args.Length with
+            | 0 -> (getAction0 name).Invoke()
+            | 1 -> (getAction1 name).Invoke(args.[0])
+            | 2 -> (getAction2 name).Invoke(args.[0], args.[1])
+            | 3 -> (getAction3 name).Invoke(args.[0], args.[1], args.[2])
+            | _ -> raise (ArgumentException("AomSession.InvokeVoid supports between 0 and 3 i32 arguments"))
+        with error ->
             heap.EndCall(0) |> ignore
+            reraise ()
+
+        heap.EndCall(0) |> ignore
 
     member this.Dispose() =
         if not disposed then
