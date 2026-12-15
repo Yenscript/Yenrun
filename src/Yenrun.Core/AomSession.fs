@@ -38,11 +38,12 @@ type AomSession(wasm: byte[], fuel: int64, maxMemoryMiB: int, maxObjects: int, s
         store.Fuel <- uint64 fuel
 
     let linker = new Linker(engine)
+    let aomMemory = ref None
     do
         Runtime.defineConsole store linker "console_print" (fun text -> stdout.WriteLine text)
         Runtime.defineConsole store linker "console_warning" (fun text -> stderr.WriteLine("warning: " + text))
         Runtime.defineConsole store linker "console_error" (fun text -> stderr.WriteLine("error: " + text))
-        AomHost.defineImports linker heap
+        AomHost.defineImports linker heap aomMemory
 
     let instance =
         heap.BeginCall()
@@ -54,6 +55,11 @@ type AomSession(wasm: byte[], fuel: int64, maxMemoryMiB: int, maxObjects: int, s
         with error ->
             heap.EndCall(0) |> ignore
             reraise ()
+
+    do
+        match instance.GetMemory("memory") with
+        | null -> ()
+        | memory -> aomMemory.Value <- Some memory
 
     let fns0 = Dictionary<string, Func<int>>()
     let fns1 = Dictionary<string, Func<int, int>>()

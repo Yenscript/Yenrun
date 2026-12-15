@@ -57,6 +57,7 @@ Imports are exported by the host in module `"aom"`:
 | `new_child_with_weak` | `(parent, index, weakTarget, weakIndex) -> i32` | Create an object, attach it to a strong field of `parent`, and set its weak field; returns an owned handle. All inputs are validated before mutation |
 | `new_array` | `() -> i32` | New empty array/table; returns an owned handle |
 | `new_string` | `(ptr: i32, len: i32) -> i32` | Copy strict UTF-8 bytes from module memory (range-checked); returns an owned handle |
+| `batch` | `(commands: i32) -> i32` | Execute a command table (`table<int>`) in one host call; returns the number of executed commands |
 | `set_field` | `(object, index, value) -> ()` | Store a strong field (grows fields, retains `value`, rejects strong cycles) |
 | `get_field` | `(object, index) -> i32` | Return an owned reference to a field, or `0` when unset/out of range |
 | `set_weak_field` | `(object, index, value) -> ()` | Store a weak field; no retain, no cycle check |
@@ -74,6 +75,58 @@ or destroyed handles, non-UTF-8 strings, excessive field indices, array lengths
 above `1_000_000`, and a heap configured with a positive `maxObjects` limit that
 is exceeded all trap. The host heap is an object-count-bounded structure; it is
 not part of the module's linear memory limit.
+
+### Batched ABI (`batch`)
+
+`batch` accepts a pointer to a Yenscript `table<int>` and requires the module's
+`memory` export; Yenrun captures that memory after instantiation. `new_string`
+also reads module memory and has the same requirement.
+
+```
+[elementCount, stride=4, elements...]
+elements[0] = commandCount
+elements[1..] = commandCount records of six ints:
+    [opcode, a, b, c, d, resultSlot]
+remaining elements = result area
+```
+
+`resultSlot` is a zero-based index into the result area; `-1` means no result.
+If a slot is given, the command result is written there (void operations write
+`0`). A negative argument value references a result produced earlier in the same
+batch: `-slot - 1` (for example `-1` references result slot 0). Referencing a slot
+before it is produced, an unknown opcode, or malformed table bounds traps. The
+batch is not atomic: prior commands remain applied if a later command traps.
+
+Opcodes:
+
+| Opcode | Operation | Arguments |
+| --- | --- | --- |
+| 0 | `new_object` | — |
+| 1 | `new_array` | — |
+| 2 | `new_string` | `a=ptr, b=len` |
+| 3 | `set_field` | `a=object, b=index, c=value` |
+| 4 | `get_field` | `a=object, b=index` |
+| 5 | `set_weak_field` | `a=object, b=index, c=value` |
+| 6 | `get_weak_field` | `a=object, b=index` |
+| 7 | `array_push` | `a=array, b=value` |
+| 8 | `array_get` | `a=array, b=index` |
+| 9 | `array_set` | `a=array, b=index, c=value` |
+| 10 | `array_length` | `a=array` |
+| 11 | `string_length` | `a=string` |
+| 12 | `string_byte` | `a=string, b=index` |
+| 13 | `kind` | `a=handle` |
+| 14 | `new_child` | `a=parent, b=index` |
+| 15 | `new_child_with_weak` | `a=parent, b=index, c=weakTarget, d=weakIndex` |
+
+Handles produced by batch commands are temporary for the current exported call,
+exactly like handles returned by individual imports; store/root them before the
+call returns. Yenscript can use the ABI directly through `table<int>` without
+compiler changes (see `batchStep` in `examples/aom/main.ys`).
+
+Batch has a fixed per-call cost for validating and reading the table from Wasm
+memory. For very small groups (the benchmark's two-operation step), the
+two-import composite path is faster; batching pays off when one call carries a
+larger group of operations.
 
 ### Temporary call scope
 
@@ -201,6 +254,10 @@ The hot path avoids the main allocations and repeated lookups:
   host call, with no cycle search for the new empty object.
   `new_child_with_weak` also sets the child's weak field, so the benchmark's hot
   path drops from five host imports to two.
+- `batch` executes many AOM operations from a Yenscript `table<int>` in one host
+  call, with optional result forwarding between commands.
+- The host captures the module's `Memory` after instantiation, so `batch` and
+  `new_string` do not need the extra `Caller` parameter on their callbacks.
 - Prepared handle-export delegates avoid per-call name lookup, argument-array
   allocation, and intermediate closure allocation. The benchmark hot loop calls
   the prepared delegate and releases the returned handle.
@@ -208,10 +265,10 @@ The hot path avoids the main allocations and repeated lookups:
   the host instead of doing an extra retain/release pair.
 - Temporary-handle tracking and call scopes are reused across invocations.
 
-For the 1,000,000-step AOM benchmark, the optimized implementation is roughly
-4.9× faster than the initial reference-counting implementation (~1.29 s → ~0.26 s
-on the development machine), while retaining bounded memory and immediate
-destruction semantics.
+For the 1,000,000-step AOM benchmark, the composite implementation is roughly
+4× faster than the initial reference-counting implementation (~1.29 s → ~0.33 s
+on the development machine under current load), while retaining bounded memory
+and immediate destruction semantics.
 
 ## Benchmark against the current Yenrun path
 
@@ -220,14 +277,14 @@ Run:
 ```sh
 dotnet run --project benchmarks/AomBenchmark/AomBenchmark.csproj -c Release -- legacy
 dotnet run --project benchmarks/AomBenchmark/AomBenchmark.csproj -c Release -- aom
-dotnet run --project benchmarks/AomBenchmark/AomBenchmark.csproj -c Release -- aom-old
+dotnet run --project benchmarks/AomBenchmark/AomBenchmark.csproj -c Release -- aom-batch
 ```
 
-`aom-old` runs the same workload with the original five-import
-`new_object`/`set_field` sequence, using prepared exports as well. `alloc`,
-`noop`, and `ping` are optional diagnostic modes that measure one-handle
-allocation, bare export-invocation overhead, and five `kind` host imports with
-minimal heap work.
+`aom-batch` uses the batched `table<int>` ABI; `aom-old` uses the original
+five-import sequence. `aom-batch` is slower than the two-import composite for the
+two-operation step because of fixed table-read overhead. `batch-many` and
+`kind4` compare one four-command batch against four imports. `batch-noop`
+measures empty-batch overhead; `alloc`, `noop`, and `ping` are other diagnostics.
 
 The benchmark uses 1,000,000 iterations. `legacy` runs a Yenscript-compiled loop
 that allocates two linear-memory tables per iteration and never frees them until
@@ -236,26 +293,22 @@ weak/strong cycle under a rooted object on every iteration, releases the returne
 handle, and reuses AOM storage.
 
 Measured on the development machine (Windows x64, .NET 10, Wasmtime 50.0.1; the
-numbers are machine-dependent; elapsed is a median of three runs):
+numbers are machine-dependent and vary with host load):
 
 | Metric | Legacy `Runtime.run` | AOM `AomSession` (prepared export, 2 imports) |
 | --- | --- | --- |
 | Iterations | 1,000,000 | 1,000,000 |
-| Elapsed | ~94 ms | ~265 ms |
-| Peak working set | ~95 MB | ~43.8 MB |
-| Working set after | ~32.4 MB | ~43.6 MB |
+| Elapsed | ~150 ms | ~330 ms |
+| Peak working set | ~96 MB | ~44 MB |
 | AOM live objects / heap | n/a | 3 objects / 108 bytes |
 | Allocated handles / destroyed | n/a | 2,000,001 / 1,999,998 |
 | Reused slots | n/a | 1,999,997 (4 slots total) |
 
-The original five-import sequence (`aom-old`, also with prepared exports)
-measures ~330 ms on the same machine, so the composite two-import path saves
-roughly 20%.
-
-For reference, the optimized diagnostic modes measure ~95 ms for 1,000,000
-bare (`noop`) export invocations, ~192 ms for 1,000,000 `new_object`+release
-round trips, and ~272 ms for 1,000,000 five-import `kind` calls with minimal
-heap work.
+The original five-import sequence (`aom-old`) and the two-import batch step
+(`aom-batch`) are slower on this tiny workload (~520 ms and ~360 ms in the latest
+run); the composite path avoids the table scan. Four-command batch and four
+imports (`batch-many`/`kind4`) are roughly equal at ~320 ms in that run, so batch
+is intended for larger operation groups.
 
 Interpretation: AOM deliberately trades throughput for deterministic memory use:
 each AOM operation crosses the Wasm host-import boundary, while the legacy loop
@@ -275,6 +328,8 @@ runtime or memory-manager comparison.
 - sparse fields, reused slots, and stale-value isolation;
 - composite `new_child` creation in the AOM ABI;
 - `new_child_with_weak` weak back-references and prepared handle exports;
+- batched ABI commands, result forwarding, strings, and Yenscript `table<int>`
+  command buffers;
 - long-running Wasm calls with bounded live objects/slots;
 - a Yenscript-compiled module using `examples/aom/aom.ysp` without compiler changes;
 - instance disposal and legacy runner compatibility.

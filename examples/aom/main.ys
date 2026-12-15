@@ -27,6 +27,22 @@ export fn step(root: int): int {
     return first;
 }
 
+export fn batchStep(root: int): int {
+    var commands: table<int> = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+    commands:Set(0, 2);
+    commands:Set(1, 14);
+    commands:Set(2, root);
+    commands:Set(6, 0);
+    commands:Set(7, 15);
+    commands:Set(8, -1);
+    commands:Set(9, 0);
+    commands:Set(10, -1);
+    commands:Set(11, 0);
+    commands:Set(12, -1);
+    var executed: int = aom:batch(commands);
+    return commands:Get(13);
+}
+
 export fn stringLength(value: int): int {
     return aom:stringLength(value);
 }

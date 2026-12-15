@@ -718,19 +718,16 @@ and AomRootSet internal (heap: AomHeap) =
 
 /// Definitions of the optional `aom.*` host imports.
 module AomHost =
-    let private readBytes (caller: Caller) (pointer: int) (length: int) =
+    let private readBytesFromMemory (memory: Memory) (pointer: int) (length: int) =
         if pointer < 0 || length < 0 then
             raise (TrapException("AOM: invalid string range"))
 
-        match caller.GetMemory("memory") with
-        | null -> raise (TrapException("AOM: missing memory export"))
-        | memory ->
-            if int64 pointer + int64 length > memory.GetLength() then
-                raise (TrapException("AOM: invalid string range"))
+        if int64 pointer + int64 length > memory.GetLength() then
+            raise (TrapException("AOM: invalid string range"))
 
-            let bytes = Array.zeroCreate<byte> length
-            memory.GetSpan<byte>(int64 pointer, length).CopyTo(Span<byte>(bytes, 0, length))
-            bytes
+        let bytes = Array.zeroCreate<byte> length
+        memory.GetSpan<byte>(int64 pointer, length).CopyTo(Span<byte>(bytes, 0, length))
+        bytes
 
     let private temporary (heap: AomHeap) (handle: int) =
         heap.TrackTemporary handle
@@ -746,9 +743,156 @@ module AomHost =
         heap.TrackTemporary child
         child
 
-    let defineImports (linker: Linker) (heap: AomHeap) =
+    let defineImports (linker: Linker) (heap: AomHeap) (memoryRef: Memory option ref) =
+        let mutable batchResultValues = Array.empty<int>
+        let mutable batchResultSet = Array.empty<bool>
+
+        let executeBatch (memory: Memory) (tablePointer: int) : int =
+            let batchFail message = raise (TrapException("AOM: " + message))
+
+            if tablePointer <= 0 || (tablePointer &&& 3) <> 0 then
+                batchFail "invalid batch table"
+
+            match box memory with
+            | null -> batchFail "missing memory export"
+            | _ ->
+                let memoryInts = memory.GetSpan<int>(0)
+                let baseIndex = tablePointer >>> 2
+
+                if baseIndex < 0 || baseIndex + 2 > memoryInts.Length then
+                    batchFail "invalid batch table"
+
+                let elementCount = memoryInts.[baseIndex]
+                let stride = memoryInts.[baseIndex + 1]
+
+                if stride <> 4 then
+                    batchFail "invalid batch table stride"
+
+                if elementCount < 1 || elementCount > 1_000_000 then
+                    batchFail "invalid batch table size"
+
+                if baseIndex + 2 + elementCount > memoryInts.Length then
+                    batchFail "invalid batch table range"
+
+                let commandCount = memoryInts.[baseIndex + 2]
+
+                if commandCount < 0 || commandCount > 1_000_000 then
+                    batchFail "invalid batch command count"
+
+                let required = 1L + int64 commandCount * 6L
+
+                if required > int64 elementCount then
+                    batchFail "batch table too small for commands"
+
+                let resultCount = int elementCount - int required
+
+                if resultCount > batchResultValues.Length then
+                    batchResultValues <- Array.zeroCreate<int> resultCount
+                    batchResultSet <- Array.zeroCreate<bool> resultCount
+                elif resultCount > 0 then
+                    Array.Clear(batchResultSet, 0, resultCount)
+
+                let commandBase = baseIndex + 3
+                let resultBase = baseIndex + 3 + commandCount * 6
+
+                let resolve (raw: int) =
+                    if raw < 0 then
+                        if raw = Int32.MinValue then
+                            batchFail "invalid batch result reference"
+
+                        let slot = -raw - 1
+
+                        if slot < 0 || slot >= resultCount then
+                            batchFail "batch result reference out of range"
+
+                        if not batchResultSet.[slot] then
+                            batchFail "batch result referenced before it was produced"
+
+                        batchResultValues.[slot]
+                    else
+                        raw
+
+                let mutable executed = 0
+
+                for commandIndex in 0 .. commandCount - 1 do
+                    let baseIndex = commandBase + commandIndex * 6
+                    let opcode = memoryInts.[baseIndex]
+                    let rawA = memoryInts.[baseIndex + 1]
+                    let rawB = memoryInts.[baseIndex + 2]
+                    let rawC = memoryInts.[baseIndex + 3]
+                    let rawD = memoryInts.[baseIndex + 4]
+                    let resultSlot = memoryInts.[baseIndex + 5]
+
+                    if resultSlot < -1 || resultSlot >= resultCount then
+                        batchFail "batch result slot out of range"
+
+                    let mutable produced = 0
+
+                    match opcode with
+                    | 0 ->
+                        let handle = heap.CreateObject()
+                        heap.TrackTemporary handle
+                        produced <- handle
+                    | 1 ->
+                        let handle = heap.CreateArray()
+                        heap.TrackTemporary handle
+                        produced <- handle
+                    | 2 ->
+                        let handle = heap.CreateString(readBytesFromMemory memory (resolve rawA) (resolve rawB))
+                        heap.TrackTemporary handle
+                        produced <- handle
+                    | 3 -> heap.SetField(resolve rawA, resolve rawB, resolve rawC)
+                    | 4 ->
+                        let handle = heap.GetField(resolve rawA, resolve rawB)
+                        heap.TrackTemporary handle
+                        produced <- handle
+                    | 5 -> heap.SetWeakField(resolve rawA, resolve rawB, resolve rawC)
+                    | 6 ->
+                        let handle = heap.GetWeakField(resolve rawA, resolve rawB)
+                        heap.TrackTemporary handle
+                        produced <- handle
+                    | 7 -> heap.ArrayPush(resolve rawA, resolve rawB)
+                    | 8 ->
+                        let handle = heap.ArrayGet(resolve rawA, resolve rawB)
+                        heap.TrackTemporary handle
+                        produced <- handle
+                    | 9 -> heap.ArraySet(resolve rawA, resolve rawB, resolve rawC)
+                    | 10 -> produced <- heap.ArrayLength(resolve rawA)
+                    | 11 -> produced <- heap.StringLength(resolve rawA)
+                    | 12 -> produced <- heap.StringByte(resolve rawA, resolve rawB)
+                    | 13 -> produced <- heap.Kind(resolve rawA)
+                    | 14 ->
+                        let handle = heap.CreateChild(resolve rawA, resolve rawB)
+                        heap.TrackTemporary handle
+                        produced <- handle
+                    | 15 ->
+                        let handle =
+                            heap.CreateChildWithWeak(resolve rawA, resolve rawB, resolve rawC, resolve rawD)
+
+                        heap.TrackTemporary handle
+                        produced <- handle
+                    | _ -> batchFail ("unknown batch opcode " + string opcode)
+
+                    if resultSlot >= 0 then
+                        batchResultSet.[resultSlot] <- true
+                        batchResultValues.[resultSlot] <- produced
+                        memoryInts.[resultBase + resultSlot] <- produced
+
+                    executed <- commandIndex + 1
+
+                executed
+
         // Plain typed delegates avoid the extra Caller parameter on all AOM
         // operations that do not need to read Wasm memory.
+        linker.DefineFunction(
+            "aom",
+            "batch",
+            Func<int, int>(fun tablePointer ->
+                match memoryRef.Value with
+                | Some memory -> executeBatch memory tablePointer
+                | None -> raise (TrapException("AOM: missing memory export")))
+        )
+
         linker.DefineFunction("aom", "new_object", Func<int>(fun () -> temporary heap (heap.CreateObject())))
         linker.DefineFunction("aom", "new_array", Func<int>(fun () -> temporary heap (heap.CreateArray())))
 
@@ -768,8 +912,10 @@ module AomHost =
         linker.DefineFunction(
             "aom",
             "new_string",
-            CallerFunc<int, int, int>(fun caller pointer length ->
-                temporary heap (heap.CreateString(readBytes caller pointer length)))
+            Func<int, int, int>(fun pointer length ->
+                match memoryRef.Value with
+                | Some memory -> temporary heap (heap.CreateString(readBytesFromMemory memory pointer length))
+                | None -> raise (TrapException("AOM: missing memory export")))
         )
 
         linker.DefineFunction(

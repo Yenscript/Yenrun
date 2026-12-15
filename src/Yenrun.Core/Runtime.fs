@@ -70,7 +70,8 @@ module Runtime =
                 defineConsole store linker "console_warning" (fun text -> stderr.WriteLine("warning: " + text))
                 defineConsole store linker "console_error" (fun text -> stderr.WriteLine("error: " + text))
                 let aomHeap = AomHeap(1_000_000)
-                AomHost.defineImports linker aomHeap
+                let aomMemory = ref None
+                AomHost.defineImports linker aomHeap aomMemory
 
                 let instance =
                     aomHeap.BeginCall()
@@ -82,6 +83,10 @@ module Runtime =
                     with error ->
                         aomHeap.EndCall(0) |> ignore
                         reraise ()
+
+                match instance.GetMemory("memory") with
+                | null -> ()
+                | memory -> aomMemory.Value <- Some memory
 
                 let start = instance.GetAction("_start")
 

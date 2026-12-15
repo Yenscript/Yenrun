@@ -2,6 +2,7 @@
   (import "aom" "new_object" (func $new_object (result i32)))
   (import "aom" "new_child" (func $new_child (param i32 i32) (result i32)))
   (import "aom" "new_child_with_weak" (func $new_child_with_weak (param i32 i32 i32 i32) (result i32)))
+  (import "aom" "batch" (func $batch (param i32) (result i32)))
   (import "aom" "new_array" (func $new_array (result i32)))
   (import "aom" "new_string" (func $new_string (param i32 i32) (result i32)))
   (import "aom" "set_field" (func $set_field (param i32 i32 i32)))
@@ -18,6 +19,201 @@
 
   (memory (export "memory") 1)
   (data (i32.const 0) "hello")
+  (global $batchInitialized (mut i32) (i32.const 0))
+  (global $manyInitialized (mut i32) (i32.const 0))
+
+  (func $ensure_batch
+    global.get $batchInitialized
+    i32.eqz
+    if
+      ;; Table at 64: [elementCount=14, stride=4, elements...].
+      ;; Elements: 0=commandCount, 1..6=command0, 7..12=command1, 13=result slot.
+      i32.const 64
+      i32.const 14
+      i32.store
+      i32.const 68
+      i32.const 4
+      i32.store
+      i32.const 72
+      i32.const 2
+      i32.store
+      i32.const 76
+      i32.const 14
+      i32.store
+      i32.const 100
+      i32.const 15
+      i32.store
+      i32.const 104
+      i32.const -1
+      i32.store
+      i32.const 112
+      i32.const -1
+      i32.store
+      i32.const 120
+      i32.const -1
+      i32.store
+      i32.const 1
+      global.set $batchInitialized
+    end)
+
+  (func (export "step_batch") (param $root i32) (result i32)
+    call $ensure_batch
+    i32.const 80
+    local.get $root
+    i32.store
+    i32.const 64
+    call $batch
+    drop
+    i32.const 124
+    i32.load)
+
+  (func $ensure_many
+    (local $i i32)
+    (local $base i32)
+    global.get $manyInitialized
+    i32.eqz
+    if
+      i32.const 300
+      i32.const 25
+      i32.store
+      i32.const 304
+      i32.const 4
+      i32.store
+      i32.const 308
+      i32.const 4
+      i32.store
+      i32.const 0
+      local.set $i
+      block
+        loop
+          local.get $i
+          i32.const 24
+          i32.mul
+          i32.const 312
+          i32.add
+          local.set $base
+          local.get $base
+          i32.const 13
+          i32.store
+          local.get $base
+          i32.const 20
+          i32.add
+          i32.const -1
+          i32.store
+          local.get $i
+          i32.const 1
+          i32.add
+          local.set $i
+          local.get $i
+          i32.const 4
+          i32.lt_s
+          br_if 0
+        end
+      end
+      i32.const 1
+      global.set $manyInitialized
+    end)
+
+  (func (export "batch_kinds4") (param $root i32) (result i32)
+    (local $i i32)
+    (local $base i32)
+    call $ensure_many
+    i32.const 0
+    local.set $i
+    block
+      loop
+        local.get $i
+        i32.const 24
+        i32.mul
+        i32.const 316
+        i32.add
+        local.set $base
+        local.get $base
+        local.get $root
+        i32.store
+        local.get $i
+        i32.const 1
+        i32.add
+        local.set $i
+        local.get $i
+        i32.const 4
+        i32.lt_s
+        br_if 0
+      end
+    end
+    i32.const 300
+    call $batch
+    drop
+    i32.const 0)
+
+  (func (export "kind4") (param $root i32) (result i32)
+    local.get $root
+    call $kind
+    drop
+    local.get $root
+    call $kind
+    drop
+    local.get $root
+    call $kind
+    drop
+    local.get $root
+    call $kind
+    drop
+    i32.const 0)
+
+  (func (export "batch_string_length") (result i32)
+    ;; Table at 500: elementCount=15, stride=4, commandCount=2,
+    ;; command0=new_string(0,5) result0, command1=string_length(result0) result1.
+    i32.const 500
+    i32.const 15
+    i32.store
+    i32.const 504
+    i32.const 4
+    i32.store
+    i32.const 508
+    i32.const 2
+    i32.store
+    i32.const 512
+    i32.const 2
+    i32.store
+    i32.const 516
+    i32.const 0
+    i32.store
+    i32.const 520
+    i32.const 5
+    i32.store
+    i32.const 532
+    i32.const 0
+    i32.store
+    i32.const 536
+    i32.const 11
+    i32.store
+    i32.const 540
+    i32.const -1
+    i32.store
+    i32.const 556
+    i32.const 1
+    i32.store
+    i32.const 500
+    call $batch
+    drop
+    i32.const 564
+    i32.load)
+
+  (func (export "batch_noop") (result i32)
+    i32.const 200
+    i32.const 1
+    i32.store
+    i32.const 204
+    i32.const 4
+    i32.store
+    i32.const 208
+    i32.const 0
+    i32.store
+    i32.const 200
+    call $batch
+    drop
+    i32.const 0)
 
   (func (export "_start"))
 

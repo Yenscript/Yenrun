@@ -9,7 +9,7 @@ var fixtureDirectory = Path.Combine(AppContext.BaseDirectory, "fixtures");
 var process = Process.GetCurrentProcess();
 var workingSetBefore = process.WorkingSet64;
 
-if (mode == "aom" || mode == "aom-old")
+if (mode == "aom" || mode == "aom-old" || mode == "aom-batch")
 {
     using var session = new AomSession(
         File.ReadAllBytes(Path.Combine(fixtureDirectory, "aom-api.wasm")),
@@ -22,7 +22,12 @@ if (mode == "aom" || mode == "aom-old")
     var roots = heap.CreateRootSet();
     var root = session.InvokeHandle("new_object", []);
     roots.Add(root);
-    var export = mode == "aom" ? "step_child" : "step";
+    var export = mode switch
+    {
+        "aom" => "step_child",
+        "aom-batch" => "step_batch",
+        _ => "step",
+    };
     var step = session.PrepareHandleExport1(export);
     var stopwatch = Stopwatch.StartNew();
 
@@ -43,6 +48,50 @@ if (mode == "aom" || mode == "aom-old")
         $"reused={stats.SlotsReused} allocated={stats.TotalAllocated} destroyed={stats.TotalDestroyed} " +
         $"heapBytes={stats.HeapBytes} workingSetBefore={workingSetBefore} " +
         $"workingSetAfter={process.WorkingSet64} peakWorkingSet={process.PeakWorkingSet64}"));
+}
+else if (mode == "batch-many" || mode == "kind4")
+{
+    using var session = new AomSession(
+        File.ReadAllBytes(Path.Combine(fixtureDirectory, "aom-api.wasm")),
+        10_000_000_000,
+        256,
+        10_000,
+        TextWriter.Null,
+        TextWriter.Null);
+    var root = session.InvokeHandle("new_object", []);
+    var stopwatch = Stopwatch.StartNew();
+
+    for (var i = 0; i < Iterations; i++)
+        session.Invoke(mode == "batch-many" ? "batch_kinds4" : "kind4", [root]);
+
+    stopwatch.Stop();
+    session.Heap.Release(root);
+    process.Refresh();
+    Console.WriteLine(string.Create(
+        CultureInfo.InvariantCulture,
+        $"mode={mode} iterations={Iterations} ops={Iterations * 4} elapsedMs={stopwatch.Elapsed.TotalMilliseconds:F1} " +
+        $"workingSetBefore={workingSetBefore} workingSetAfter={process.WorkingSet64} peakWorkingSet={process.PeakWorkingSet64}"));
+}
+else if (mode == "batch-noop")
+{
+    using var session = new AomSession(
+        File.ReadAllBytes(Path.Combine(fixtureDirectory, "aom-api.wasm")),
+        10_000_000_000,
+        256,
+        10_000,
+        TextWriter.Null,
+        TextWriter.Null);
+    var stopwatch = Stopwatch.StartNew();
+
+    for (var i = 0; i < Iterations; i++)
+        session.Invoke("batch_noop", []);
+
+    stopwatch.Stop();
+    process.Refresh();
+    Console.WriteLine(string.Create(
+        CultureInfo.InvariantCulture,
+        $"mode=batch-noop iterations={Iterations} elapsedMs={stopwatch.Elapsed.TotalMilliseconds:F1} " +
+        $"workingSetBefore={workingSetBefore} workingSetAfter={process.WorkingSet64} peakWorkingSet={process.PeakWorkingSet64}"));
 }
 else if (mode == "noop")
 {
@@ -135,7 +184,7 @@ else if (mode == "legacy")
 }
 else
 {
-    Console.Error.WriteLine("usage: aom-benchmark [aom|aom-old|legacy|alloc|noop|ping]");
+    Console.Error.WriteLine("usage: aom-benchmark [aom|aom-old|aom-batch|batch-many|kind4|legacy|alloc|noop|batch-noop|ping]");
     return 2;
 }
 
