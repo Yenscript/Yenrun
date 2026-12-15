@@ -31,7 +31,7 @@ through a normal `.ysp` package (see `examples/aom/aom.ysp`).
 - Object kinds: `0` object, `1` array/table, `2` string. Strings are immutable
   UTF-8 byte arrays copied from module memory; objects have strong and weak
   fields; arrays hold strong handles.
-- Handles returned by `new_object`, `new_child`, `new_array`, `new_string`, `get_field`,
+- Handles returned by `new_object`, `new_child`, `new_child_with_weak`, `new_array`, `new_string`, `get_field`,
   `get_weak_field`, `array_get`, and handle-returning exports are **owned
   references**. The caller must either release them or transfer them into a root
   set/object/array.
@@ -54,6 +54,7 @@ Imports are exported by the host in module `"aom"`:
 | --- | --- | --- |
 | `new_object` | `() -> i32` | New empty object; returns an owned handle |
 | `new_child` | `(parent, index) -> i32` | Create an empty object and store it as a strong field of `parent`; returns an owned handle. Safe without a cycle search because the new object has no outgoing edges |
+| `new_child_with_weak` | `(parent, index, weakTarget, weakIndex) -> i32` | Create an object, attach it to a strong field of `parent`, and set its weak field; returns an owned handle. All inputs are validated before mutation |
 | `new_array` | `() -> i32` | New empty array/table; returns an owned handle |
 | `new_string` | `(ptr: i32, len: i32) -> i32` | Copy strict UTF-8 bytes from module memory (range-checked); returns an owned handle |
 | `set_field` | `(object, index, value) -> ()` | Store a strong field (grows fields, retains `value`, rejects strong cycles) |
@@ -132,6 +133,10 @@ API rules:
 - `AomSession.Invoke` takes plain i32 results, `InvokeHandle` takes owned
   handle results, and `InvokeVoid` calls void exports. `Start` invokes `_start`
   under the same call scope.
+- `AomSession.PrepareHandleExport0`…`PrepareHandleExport3` return cached typed
+  delegates for handle-returning exports. They open the same call scope and
+  transfer ownership exactly like `InvokeHandle`, without per-call export lookup
+  or argument-array allocation.
 - `AomSession.Dispose` releases root sets/heap storage and the Wasmtime instance.
   It is cleanup at instance termination, not the lifetime-management mechanism;
   normal operation destroys objects as soon as their last reference is released.
@@ -193,14 +198,18 @@ The hot path avoids the main allocations and repeated lookups:
   destruction uses a reusable work stack. Neither operation allocates a new
   collection per field write.
 - Composite `new_child`/`AomHeap.CreateChild` creates and attaches a child in one
-  host call, with no cycle search for the new empty object. The benchmark's hot
-  path drops from five host imports to three.
+  host call, with no cycle search for the new empty object.
+  `new_child_with_weak` also sets the child's weak field, so the benchmark's hot
+  path drops from five host imports to two.
+- Prepared handle-export delegates avoid per-call name lookup, argument-array
+  allocation, and intermediate closure allocation. The benchmark hot loop calls
+  the prepared delegate and releases the returned handle.
 - A handle returned directly from an export transfers its temporary reference to
   the host instead of doing an extra retain/release pair.
 - Temporary-handle tracking and call scopes are reused across invocations.
 
 For the 1,000,000-step AOM benchmark, the optimized implementation is roughly
-3.7× faster than the initial reference-counting implementation (~1.29 s → ~0.35 s
+4.9× faster than the initial reference-counting implementation (~1.29 s → ~0.26 s
 on the development machine), while retaining bounded memory and immediate
 destruction semantics.
 
@@ -215,9 +224,10 @@ dotnet run --project benchmarks/AomBenchmark/AomBenchmark.csproj -c Release -- a
 ```
 
 `aom-old` runs the same workload with the original five-import
-`new_object`/`set_field` sequence. `alloc`, `noop`, and `ping` are optional
-diagnostic modes that measure one-handle allocation, bare export-invocation
-overhead, and five `kind` host imports with minimal heap work.
+`new_object`/`set_field` sequence, using prepared exports as well. `alloc`,
+`noop`, and `ping` are optional diagnostic modes that measure one-handle
+allocation, bare export-invocation overhead, and five `kind` host imports with
+minimal heap work.
 
 The benchmark uses 1,000,000 iterations. `legacy` runs a Yenscript-compiled loop
 that allocates two linear-memory tables per iteration and never frees them until
@@ -228,23 +238,23 @@ handle, and reuses AOM storage.
 Measured on the development machine (Windows x64, .NET 10, Wasmtime 50.0.1; the
 numbers are machine-dependent; elapsed is a median of three runs):
 
-| Metric | Legacy `Runtime.run` | AOM `AomSession` (`new_child`) |
+| Metric | Legacy `Runtime.run` | AOM `AomSession` (prepared export, 2 imports) |
 | --- | --- | --- |
 | Iterations | 1,000,000 | 1,000,000 |
-| Elapsed | ~94 ms | ~351 ms |
-| Peak working set | ~96 MB | ~43.7 MB |
-| Working set after | ~32.8 MB | ~43.6 MB |
+| Elapsed | ~94 ms | ~265 ms |
+| Peak working set | ~95 MB | ~43.8 MB |
+| Working set after | ~32.4 MB | ~43.6 MB |
 | AOM live objects / heap | n/a | 3 objects / 108 bytes |
 | Allocated handles / destroyed | n/a | 2,000,001 / 1,999,998 |
 | Reused slots | n/a | 1,999,997 (4 slots total) |
 
-The original five-import sequence (`aom-old`) measures ~410 ms on the same
-machine, so the composite `new_child` path saves roughly 14% in this
-import-heavy workload.
+The original five-import sequence (`aom-old`, also with prepared exports)
+measures ~330 ms on the same machine, so the composite two-import path saves
+roughly 20%.
 
-For reference, the optimized diagnostic modes measure ~99 ms for 1,000,000
-bare (`noop`) export invocations, ~191 ms for 1,000,000 `new_object`+release
-round trips, and ~281 ms for 1,000,000 five-import `kind` calls with minimal
+For reference, the optimized diagnostic modes measure ~95 ms for 1,000,000
+bare (`noop`) export invocations, ~192 ms for 1,000,000 `new_object`+release
+round trips, and ~272 ms for 1,000,000 five-import `kind` calls with minimal
 heap work.
 
 Interpretation: AOM deliberately trades throughput for deterministic memory use:
@@ -264,6 +274,7 @@ runtime or memory-manager comparison.
 - nested objects, arrays, strings, invalid handles/kinds/bounds;
 - sparse fields, reused slots, and stale-value isolation;
 - composite `new_child` creation in the AOM ABI;
+- `new_child_with_weak` weak back-references and prepared handle exports;
 - long-running Wasm calls with bounded live objects/slots;
 - a Yenscript-compiled module using `examples/aom/aom.ysp` without compiler changes;
 - instance disposal and legacy runner compatibility.

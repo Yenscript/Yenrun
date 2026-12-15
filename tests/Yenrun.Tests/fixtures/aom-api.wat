@@ -1,6 +1,7 @@
 (module
   (import "aom" "new_object" (func $new_object (result i32)))
   (import "aom" "new_child" (func $new_child (param i32 i32) (result i32)))
+  (import "aom" "new_child_with_weak" (func $new_child_with_weak (param i32 i32 i32 i32) (result i32)))
   (import "aom" "new_array" (func $new_array (result i32)))
   (import "aom" "new_string" (func $new_string (param i32 i32) (result i32)))
   (import "aom" "set_field" (func $set_field (param i32 i32 i32)))
@@ -157,18 +158,15 @@
 
   (func (export "step_child") (param $root i32) (result i32)
     (local $a i32)
-    (local $b i32)
     local.get $root
     i32.const 0
     call $new_child
     local.set $a
     local.get $a
     i32.const 0
-    call $new_child
-    local.set $b
-    local.get $b
-    i32.const 0
     local.get $a
-    call $set_weak_field
+    i32.const 0
+    call $new_child_with_weak
+    drop
     local.get $a)
 )

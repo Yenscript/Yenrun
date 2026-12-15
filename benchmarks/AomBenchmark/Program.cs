@@ -23,11 +23,12 @@ if (mode == "aom" || mode == "aom-old")
     var root = session.InvokeHandle("new_object", []);
     roots.Add(root);
     var export = mode == "aom" ? "step_child" : "step";
+    var step = session.PrepareHandleExport1(export);
     var stopwatch = Stopwatch.StartNew();
 
     for (var i = 0; i < Iterations; i++)
     {
-        var result = session.InvokeHandle(export, [root]);
+        var result = step(root);
         heap.Release(result);
     }
 

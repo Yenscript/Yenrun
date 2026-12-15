@@ -307,6 +307,35 @@ public sealed class AomTests
     }
 
     [Fact]
+    public void NewChildWithWeakCreatesWeakBackReferenceAndPreparedExportsWork()
+    {
+        using var session = OpenSession("aom-api.wasm");
+        var heap = session.Heap;
+        var roots = heap.CreateRootSet();
+        var root = session.InvokeHandle("new_object", []);
+        roots.Add(root);
+        var step = session.PrepareHandleExport1("step_child");
+
+        var first = step(root);
+        heap.Release(first);
+        var firstFromRoot = session.InvokeHandle("get_field", [root, 0]);
+        var second = session.InvokeHandle("get_field", [firstFromRoot, 0]);
+        var weak = session.InvokeHandle("get_weak_field", [second, 0]);
+        Assert.Equal(firstFromRoot, weak);
+        heap.Release(weak);
+        heap.Release(second);
+        heap.Release(firstFromRoot);
+
+        var create = session.PrepareHandleExport0("new_object");
+        var extra = create();
+        Assert.Equal(0, session.Invoke("kind", [extra]));
+        heap.Release(extra);
+
+        roots.Remove(root);
+        Assert.Equal(0, heap.Stats.LiveObjects);
+    }
+
+    [Fact]
     public void WasmStepLoopRunsLongWithoutLeakingCycles()
     {
         using var session = OpenSession("aom-api.wasm");

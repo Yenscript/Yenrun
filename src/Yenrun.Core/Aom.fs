@@ -374,6 +374,56 @@ type AomHeap(maxObjects: int) =
 
         childHandle
 
+    /// Creates an object, attaches it to a strong parent field, and sets a weak
+    /// field on the new object, all in one operation. The weak target and indices
+    /// are validated before any mutation. The new object has no outgoing strong
+    /// edges, so attaching it cannot form a strong cycle.
+    member _.CreateChildWithWeak(parentHandle: int, index: int, weakTarget: int, weakIndex: int) : int =
+        if index < 0 then
+            fail "negative field index"
+
+        if index >= maxFieldsPerObject then
+            fail "field index too large"
+
+        if weakIndex < 0 then
+            fail "negative weak field index"
+
+        if weakIndex >= maxFieldsPerObject then
+            fail "weak field index too large"
+
+        valueIndex weakTarget |> ignore
+        let parentIndex = slotOfKind parentHandle 0
+        let parentSlot = slots.[parentIndex]
+        let childHandle = newSlot 0
+        let childIndex = slotIndex childHandle
+        let childSlot = slots.[childIndex]
+
+        ensureWeakCapacity childSlot (weakIndex + 1)
+
+        if weakIndex >= childSlot.WeakCount then
+            for gap in childSlot.WeakCount .. weakIndex - 1 do
+                childSlot.WeakFields.[gap] <- 0
+
+            childSlot.WeakCount <- weakIndex + 1
+
+        childSlot.WeakFields.[weakIndex] <- weakTarget
+        let previous = if index < parentSlot.FieldCount then parentSlot.Fields.[index] else 0
+        ensureFieldCapacity parentSlot (index + 1)
+
+        if index >= parentSlot.FieldCount then
+            for gap in parentSlot.FieldCount .. index - 1 do
+                parentSlot.Fields.[gap] <- 0
+
+            parentSlot.FieldCount <- index + 1
+
+        retainIndex childIndex
+        parentSlot.Fields.[index] <- childIndex + 1
+
+        if previous <> 0 then
+            releaseIndex (previous - 1)
+
+        childHandle
+
     member _.SetField(objectHandle: int, index: int, value: int) =
         if index < 0 then
             fail "negative field index"
@@ -691,6 +741,11 @@ module AomHost =
         heap.TrackTemporary child
         child
 
+    let private newChildWithWeak (heap: AomHeap) (parent: int) (index: int) (weakTarget: int) (weakIndex: int) =
+        let child = heap.CreateChildWithWeak(parent, index, weakTarget, weakIndex)
+        heap.TrackTemporary child
+        child
+
     let defineImports (linker: Linker) (heap: AomHeap) =
         // Plain typed delegates avoid the extra Caller parameter on all AOM
         // operations that do not need to read Wasm memory.
@@ -701,6 +756,13 @@ module AomHost =
             "aom",
             "new_child",
             Func<int, int, int>(fun parent index -> newChild heap parent index)
+        )
+
+        linker.DefineFunction(
+            "aom",
+            "new_child_with_weak",
+            Func<int, int, int, int, int>(fun parent index weakTarget weakIndex ->
+                newChildWithWeak heap parent index weakTarget weakIndex)
         )
 
         linker.DefineFunction(

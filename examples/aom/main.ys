@@ -3,8 +3,7 @@ from aom import *;
 
 export fn makeCycle(): int {
     var first: int = aom:newObject();
-    var second: int = aom:newChild(first, 0);
-    aom:setWeakField(second, 0, first);
+    var second: int = aom:newChildWithWeak(first, 0, first, 0);
     return first;
 }
 
@@ -24,8 +23,7 @@ export fn buildTable(): int {
 
 export fn step(root: int): int {
     var first: int = aom:newChild(root, 0);
-    var second: int = aom:newChild(first, 0);
-    aom:setWeakField(second, 0, first);
+    var second: int = aom:newChildWithWeak(first, 0, first, 0);
     return first;
 }
 

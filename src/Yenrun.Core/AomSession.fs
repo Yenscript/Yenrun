@@ -250,6 +250,94 @@ type AomSession(wasm: byte[], fuel: int64, maxMemoryMiB: int, maxObjects: int, s
 
         heap.EndCall(result)
 
+    /// Prepares a typed callable for an export returning an owned AOM handle.
+    /// The returned delegate opens a call scope and transfers temporary ownership
+    /// exactly like InvokeHandle, but avoids per-call name lookup and argument
+    /// array allocation. Callers must release or root each returned handle.
+    member this.PrepareHandleExport0(name: string) : Func<int> =
+        if disposed then
+            raise (ObjectDisposedException(nameof AomSession))
+
+        let fn = get0 name
+
+        Func<int>(fun () ->
+            if disposed then
+                raise (ObjectDisposedException(nameof AomSession))
+
+            heap.BeginCall()
+
+            let result =
+                try
+                    fn.Invoke()
+                with error ->
+                    heap.EndCall(0) |> ignore
+                    reraise ()
+
+            heap.EndCall(result))
+
+    member this.PrepareHandleExport1(name: string) : Func<int, int> =
+        if disposed then
+            raise (ObjectDisposedException(nameof AomSession))
+
+        let fn = get1 name
+
+        Func<int, int>(fun argument ->
+            if disposed then
+                raise (ObjectDisposedException(nameof AomSession))
+
+            heap.BeginCall()
+
+            let result =
+                try
+                    fn.Invoke argument
+                with error ->
+                    heap.EndCall(0) |> ignore
+                    reraise ()
+
+            heap.EndCall(result))
+
+    member this.PrepareHandleExport2(name: string) : Func<int, int, int> =
+        if disposed then
+            raise (ObjectDisposedException(nameof AomSession))
+
+        let fn = get2 name
+
+        Func<int, int, int>(fun first second ->
+            if disposed then
+                raise (ObjectDisposedException(nameof AomSession))
+
+            heap.BeginCall()
+
+            let result =
+                try
+                    fn.Invoke(first, second)
+                with error ->
+                    heap.EndCall(0) |> ignore
+                    reraise ()
+
+            heap.EndCall(result))
+
+    member this.PrepareHandleExport3(name: string) : Func<int, int, int, int> =
+        if disposed then
+            raise (ObjectDisposedException(nameof AomSession))
+
+        let fn = get3 name
+
+        Func<int, int, int, int>(fun first second third ->
+            if disposed then
+                raise (ObjectDisposedException(nameof AomSession))
+
+            heap.BeginCall()
+
+            let result =
+                try
+                    fn.Invoke(first, second, third)
+                with error ->
+                    heap.EndCall(0) |> ignore
+                    reraise ()
+
+            heap.EndCall(result))
+
     member _.InvokeVoid(name: string, args: int[]) =
         if disposed then
             raise (ObjectDisposedException(nameof AomSession))
