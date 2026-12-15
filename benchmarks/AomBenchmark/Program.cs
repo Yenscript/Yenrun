@@ -9,7 +9,7 @@ var fixtureDirectory = Path.Combine(AppContext.BaseDirectory, "fixtures");
 var process = Process.GetCurrentProcess();
 var workingSetBefore = process.WorkingSet64;
 
-if (mode == "aom" || mode == "aom-old" || mode == "aom-batch")
+if (mode == "aom" || mode == "aom-two" || mode == "aom-old" || mode == "aom-batch")
 {
     using var session = new AomSession(
         File.ReadAllBytes(Path.Combine(fixtureDirectory, "aom-api.wasm")),
@@ -24,7 +24,8 @@ if (mode == "aom" || mode == "aom-old" || mode == "aom-batch")
     roots.Add(root);
     var export = mode switch
     {
-        "aom" => "step_child",
+        "aom" => "step_linked",
+        "aom-two" => "step_child",
         "aom-batch" => "step_batch",
         _ => "step",
     };
@@ -184,7 +185,7 @@ else if (mode == "legacy")
 }
 else
 {
-    Console.Error.WriteLine("usage: aom-benchmark [aom|aom-old|aom-batch|batch-many|kind4|legacy|alloc|noop|batch-noop|ping]");
+    Console.Error.WriteLine("usage: aom-benchmark [aom|aom-two|aom-old|aom-batch|batch-many|kind4|legacy|alloc|noop|batch-noop|ping]");
     return 2;
 }
 

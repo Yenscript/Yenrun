@@ -43,6 +43,10 @@ export fn batchStep(root: int): int {
     return commands:Get(13);
 }
 
+export fn linkedStep(root: int): int {
+    return aom:newLinkedChild(root, 0, 0, 0);
+}
+
 export fn stringLength(value: int): int {
     return aom:stringLength(value);
 }

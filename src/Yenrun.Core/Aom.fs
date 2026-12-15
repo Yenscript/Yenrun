@@ -424,6 +424,80 @@ type AomHeap(maxObjects: int) =
 
         childHandle
 
+    /// Creates parent -> first -> second strong chain and sets the second
+    /// object's weak field to first, returning first. All indices are validated
+    /// before mutation; the new objects have no outgoing strong cycle, so no
+    /// graph search is needed.
+    member _.CreateLinkedChild(parentHandle: int, parentField: int, childField: int, weakIndex: int) : int =
+        if parentField < 0 then
+            fail "negative field index"
+
+        if parentField >= maxFieldsPerObject then
+            fail "field index too large"
+
+        if childField < 0 then
+            fail "negative field index"
+
+        if childField >= maxFieldsPerObject then
+            fail "field index too large"
+
+        if weakIndex < 0 then
+            fail "negative weak field index"
+
+        if weakIndex >= maxFieldsPerObject then
+            fail "weak field index too large"
+
+        let parentSlotIndex = slotOfKind parentHandle 0
+        let parentSlot = slots.[parentSlotIndex]
+        let previous = if parentField < parentSlot.FieldCount then parentSlot.Fields.[parentField] else 0
+        let firstHandle = newSlot 0
+        let firstIndex = slotIndex firstHandle
+
+        // The returned first handle keeps the creation reference; the parent
+        // field adds the second reference. Release the old parent graph now so
+        // its slots are available before creating the second object.
+        ensureFieldCapacity parentSlot (parentField + 1)
+
+        if parentField >= parentSlot.FieldCount then
+            for gap in parentSlot.FieldCount .. parentField - 1 do
+                parentSlot.Fields.[gap] <- 0
+
+            parentSlot.FieldCount <- parentField + 1
+
+        slots.[firstIndex].RefCount <- 2
+        parentSlot.Fields.[parentField] <- firstIndex + 1
+
+        if previous <> 0 then
+            releaseIndex (previous - 1)
+
+        let secondHandle = newSlot 0
+        let secondIndex = slotIndex secondHandle
+        let firstSlot = slots.[firstIndex]
+        let secondSlot = slots.[secondIndex]
+
+        // Transfer the second object's creation reference into first's field;
+        // no retain/release pair is needed. The weak edge does not retain.
+        ensureFieldCapacity firstSlot (childField + 1)
+
+        if childField >= firstSlot.FieldCount then
+            for gap in firstSlot.FieldCount .. childField - 1 do
+                firstSlot.Fields.[gap] <- 0
+
+            firstSlot.FieldCount <- childField + 1
+
+        firstSlot.Fields.[childField] <- secondIndex + 1
+
+        ensureWeakCapacity secondSlot (weakIndex + 1)
+
+        if weakIndex >= secondSlot.WeakCount then
+            for gap in secondSlot.WeakCount .. weakIndex - 1 do
+                secondSlot.WeakFields.[gap] <- 0
+
+            secondSlot.WeakCount <- weakIndex + 1
+
+        secondSlot.WeakFields.[weakIndex] <- firstHandle
+        firstHandle
+
     member _.SetField(objectHandle: int, index: int, value: int) =
         if index < 0 then
             fail "negative field index"
@@ -743,6 +817,11 @@ module AomHost =
         heap.TrackTemporary child
         child
 
+    let private newLinkedChild (heap: AomHeap) (parent: int) (parentField: int) (childField: int) (weakIndex: int) =
+        let child = heap.CreateLinkedChild(parent, parentField, childField, weakIndex)
+        heap.TrackTemporary child
+        child
+
     let defineImports (linker: Linker) (heap: AomHeap) (memoryRef: Memory option ref) =
         let mutable batchResultValues = Array.empty<int>
         let mutable batchResultSet = Array.empty<bool>
@@ -871,6 +950,12 @@ module AomHost =
 
                         heap.TrackTemporary handle
                         produced <- handle
+                    | 16 ->
+                        let handle =
+                            heap.CreateLinkedChild(resolve rawA, resolve rawB, resolve rawC, resolve rawD)
+
+                        heap.TrackTemporary handle
+                        produced <- handle
                     | _ -> batchFail ("unknown batch opcode " + string opcode)
 
                     if resultSlot >= 0 then
@@ -907,6 +992,13 @@ module AomHost =
             "new_child_with_weak",
             Func<int, int, int, int, int>(fun parent index weakTarget weakIndex ->
                 newChildWithWeak heap parent index weakTarget weakIndex)
+        )
+
+        linker.DefineFunction(
+            "aom",
+            "new_linked_child",
+            Func<int, int, int, int, int>(fun parent parentField childField weakIndex ->
+                newLinkedChild heap parent parentField childField weakIndex)
         )
 
         linker.DefineFunction(

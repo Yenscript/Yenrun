@@ -31,7 +31,7 @@ through a normal `.ysp` package (see `examples/aom/aom.ysp`).
 - Object kinds: `0` object, `1` array/table, `2` string. Strings are immutable
   UTF-8 byte arrays copied from module memory; objects have strong and weak
   fields; arrays hold strong handles.
-- Handles returned by `new_object`, `new_child`, `new_child_with_weak`, `new_array`, `new_string`, `get_field`,
+- Handles returned by `new_object`, `new_child`, `new_child_with_weak`, `new_linked_child`, `new_array`, `new_string`, `get_field`,
   `get_weak_field`, `array_get`, and handle-returning exports are **owned
   references**. The caller must either release them or transfer them into a root
   set/object/array.
@@ -55,6 +55,7 @@ Imports are exported by the host in module `"aom"`:
 | `new_object` | `() -> i32` | New empty object; returns an owned handle |
 | `new_child` | `(parent, index) -> i32` | Create an empty object and store it as a strong field of `parent`; returns an owned handle. Safe without a cycle search because the new object has no outgoing edges |
 | `new_child_with_weak` | `(parent, index, weakTarget, weakIndex) -> i32` | Create an object, attach it to a strong field of `parent`, and set its weak field; returns an owned handle. All inputs are validated before mutation |
+| `new_linked_child` | `(parent, parentField, childField, weakIndex) -> i32` | Create parent → first → second strong chain, set second's weak field to first, and return first in one host call |
 | `new_array` | `() -> i32` | New empty array/table; returns an owned handle |
 | `new_string` | `(ptr: i32, len: i32) -> i32` | Copy strict UTF-8 bytes from module memory (range-checked); returns an owned handle |
 | `batch` | `(commands: i32) -> i32` | Execute a command table (`table<int>`) in one host call; returns the number of executed commands |
@@ -117,6 +118,7 @@ Opcodes:
 | 13 | `kind` | `a=handle` |
 | 14 | `new_child` | `a=parent, b=index` |
 | 15 | `new_child_with_weak` | `a=parent, b=index, c=weakTarget, d=weakIndex` |
+| 16 | `new_linked_child` | `a=parent, b=parentField, c=childField, d=weakIndex` |
 
 Handles produced by batch commands are temporary for the current exported call,
 exactly like handles returned by individual imports; store/root them before the
@@ -252,8 +254,12 @@ The hot path avoids the main allocations and repeated lookups:
   collection per field write.
 - Composite `new_child`/`AomHeap.CreateChild` creates and attaches a child in one
   host call, with no cycle search for the new empty object.
-  `new_child_with_weak` also sets the child's weak field, so the benchmark's hot
-  path drops from five host imports to two.
+  `new_child_with_weak` also sets the child's weak field.
+  `new_linked_child` creates a parent → first → second chain with a weak
+  back-reference in a single import, eliminating the two-import hot path. It
+  releases the old parent graph before creating the second object and transfers
+  the internal objects' creation references directly into strong fields, keeping
+  the slot peak at four.
 - `batch` executes many AOM operations from a Yenscript `table<int>` in one host
   call, with optional result forwarding between commands.
 - The host captures the module's `Memory` after instantiation, so `batch` and
@@ -277,11 +283,13 @@ Run:
 ```sh
 dotnet run --project benchmarks/AomBenchmark/AomBenchmark.csproj -c Release -- legacy
 dotnet run --project benchmarks/AomBenchmark/AomBenchmark.csproj -c Release -- aom
+dotnet run --project benchmarks/AomBenchmark/AomBenchmark.csproj -c Release -- aom-two
 dotnet run --project benchmarks/AomBenchmark/AomBenchmark.csproj -c Release -- aom-batch
 ```
 
-`aom-batch` uses the batched `table<int>` ABI; `aom-old` uses the original
-five-import sequence. `aom-batch` is slower than the two-import composite for the
+`aom-batch` uses the batched `table<int>` ABI; `aom-two` uses the previous
+two-import `new_child` + `new_child_with_weak` path; `aom-old` uses the original
+five-import sequence. `aom-batch` is slower than the one-import composite for the
 two-operation step because of fixed table-read overhead. `batch-many` and
 `kind4` compare one four-command batch against four imports. `batch-noop`
 measures empty-batch overhead; `alloc`, `noop`, and `ping` are other diagnostics.
@@ -295,20 +303,19 @@ handle, and reuses AOM storage.
 Measured on the development machine (Windows x64, .NET 10, Wasmtime 50.0.1; the
 numbers are machine-dependent and vary with host load):
 
-| Metric | Legacy `Runtime.run` | AOM `AomSession` (prepared export, 2 imports) |
+| Metric | Legacy `Runtime.run` | AOM `AomSession` (prepared export, 1 import) |
 | --- | --- | --- |
 | Iterations | 1,000,000 | 1,000,000 |
-| Elapsed | ~150 ms | ~330 ms |
+| Elapsed | ~140 ms | ~225 ms |
 | Peak working set | ~96 MB | ~44 MB |
 | AOM live objects / heap | n/a | 3 objects / 108 bytes |
 | Allocated handles / destroyed | n/a | 2,000,001 / 1,999,998 |
 | Reused slots | n/a | 1,999,997 (4 slots total) |
 
-The original five-import sequence (`aom-old`) and the two-import batch step
-(`aom-batch`) are slower on this tiny workload (~520 ms and ~360 ms in the latest
-run); the composite path avoids the table scan. Four-command batch and four
-imports (`batch-many`/`kind4`) are roughly equal at ~320 ms in that run, so batch
-is intended for larger operation groups.
+The previous two-import `new_child` + `new_child_with_weak` path (`aom-two`)
+measures ~272 ms in the same run, and the original five-import path (`aom-old`)
+~337 ms. The one-import `new_linked_child` path removes both the second host
+transition and the extra slot peak.
 
 Interpretation: AOM deliberately trades throughput for deterministic memory use:
 each AOM operation crosses the Wasm host-import boundary, while the legacy loop
@@ -363,6 +370,7 @@ fixed table-read overhead; a four-command batch is roughly equal to four imports
 - sparse fields, reused slots, and stale-value isolation;
 - composite `new_child` creation in the AOM ABI;
 - `new_child_with_weak` weak back-references and prepared handle exports;
+- `new_linked_child` two-level chain/back-reference creation in one import;
 - batched ABI commands, result forwarding, strings, and Yenscript `table<int>`
   command buffers;
 - long-running Wasm calls with bounded live objects/slots;

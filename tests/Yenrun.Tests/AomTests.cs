@@ -396,6 +396,40 @@ public sealed class AomTests
     }
 
     [Fact]
+    public void LinkedChildAbiCreatesTwoLevelBackReferenceInOneCall()
+    {
+        using var session = OpenSession("aom-api.wasm");
+        var heap = session.Heap;
+        var roots = heap.CreateRootSet();
+        var root = session.InvokeHandle("new_object", []);
+        roots.Add(root);
+        var step = session.PrepareHandleExport1("step_linked");
+
+        var first = step(root);
+        heap.Release(first);
+        var firstFromRoot = session.InvokeHandle("get_field", [root, 0]);
+        var second = session.InvokeHandle("get_field", [firstFromRoot, 0]);
+        var weak = session.InvokeHandle("get_weak_field", [second, 0]);
+        Assert.Equal(firstFromRoot, weak);
+        heap.Release(weak);
+        heap.Release(second);
+        heap.Release(firstFromRoot);
+
+        for (var i = 0; i < 5_000; i++)
+        {
+            var result = step(root);
+            heap.Release(result);
+        }
+
+        var stats = heap.Stats;
+        Assert.Equal(3, stats.LiveObjects);
+        Assert.True(stats.SlotsAllocated < 50);
+        Assert.True(stats.SlotsReused > 5_000);
+        roots.Remove(root);
+        Assert.Equal(0, heap.Stats.LiveObjects);
+    }
+
+    [Fact]
     public void WasmStepLoopRunsLongWithoutLeakingCycles()
     {
         using var session = OpenSession("aom-api.wasm");
@@ -479,6 +513,19 @@ public sealed class AomTests
 
         var stats = heap.Stats;
         Assert.Equal(3, stats.LiveObjects);
+        roots.Clear();
+        Assert.Equal(0, heap.Stats.LiveObjects);
+
+        var linkedRoot = session.InvokeHandle("makeCycle", []);
+        roots.Add(linkedRoot);
+
+        for (var i = 0; i < 100; i++)
+        {
+            var result = session.InvokeHandle("linkedStep", [linkedRoot]);
+            heap.Release(result);
+        }
+
+        Assert.Equal(3, heap.Stats.LiveObjects);
         roots.Clear();
         Assert.Equal(0, heap.Stats.LiveObjects);
     }

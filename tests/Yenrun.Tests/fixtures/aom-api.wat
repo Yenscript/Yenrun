@@ -2,6 +2,7 @@
   (import "aom" "new_object" (func $new_object (result i32)))
   (import "aom" "new_child" (func $new_child (param i32 i32) (result i32)))
   (import "aom" "new_child_with_weak" (func $new_child_with_weak (param i32 i32 i32 i32) (result i32)))
+  (import "aom" "new_linked_child" (func $new_linked_child (param i32 i32 i32 i32) (result i32)))
   (import "aom" "batch" (func $batch (param i32) (result i32)))
   (import "aom" "new_array" (func $new_array (result i32)))
   (import "aom" "new_string" (func $new_string (param i32 i32) (result i32)))
@@ -365,4 +366,11 @@
     call $new_child_with_weak
     drop
     local.get $a)
+
+  (func (export "step_linked") (param $root i32) (result i32)
+    local.get $root
+    i32.const 0
+    i32.const 0
+    i32.const 0
+    call $new_linked_child)
 )
