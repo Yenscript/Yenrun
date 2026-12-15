@@ -1,0 +1,47 @@
+using package "aom.ysp" as aom;
+from aom import *;
+
+export fn makeCycle(): int {
+    var first: int = aom:newObject();
+    var second: int = aom:newObject();
+    aom:setField(first, 0, second);
+    aom:setWeakField(second, 0, first);
+    return first;
+}
+
+export fn makeGreeting(): int {
+    return aom:newString("hello");
+}
+
+export fn buildTable(): int {
+    var table: int = aom:newArray();
+    var first: int = aom:newObject();
+    var second: int = aom:newObject();
+    aom:setField(first, 0, second);
+    aom:arrayPush(table, first);
+    aom:arrayPush(table, second);
+    return table;
+}
+
+export fn step(root: int): int {
+    var first: int = aom:newObject();
+    var second: int = aom:newObject();
+    aom:setField(first, 0, second);
+    aom:setWeakField(second, 0, first);
+    aom:setField(root, 0, first);
+    return first;
+}
+
+export fn stringLength(value: int): int {
+    return aom:stringLength(value);
+}
+
+export fn arrayLength(value: int): int {
+    return aom:arrayLength(value);
+}
+
+export fn kindOf(value: int): int {
+    return aom:kind(value);
+}
+
+fn main() {}

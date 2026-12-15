@@ -25,7 +25,7 @@ module Runtime =
             with :? DecoderFallbackException ->
                 raise (TrapException("Invalid UTF-8 in console string"))
 
-    let private defineConsole (store: Store) (linker: Linker) (name: string) (write: string -> unit) =
+    let internal defineConsole (store: Store) (linker: Linker) (name: string) (write: string -> unit) =
         let callback =
             CallerAction<int, int>(fun caller ptr len ->
                 let text = readHostString caller ptr len
@@ -69,14 +69,32 @@ module Runtime =
                 defineConsole store linker "console_print" (fun text -> stdout.WriteLine text)
                 defineConsole store linker "console_warning" (fun text -> stderr.WriteLine("warning: " + text))
                 defineConsole store linker "console_error" (fun text -> stderr.WriteLine("error: " + text))
+                let aomHeap = AomHeap(1_000_000)
+                AomHost.defineImports linker aomHeap
 
-                let instance = linker.Instantiate(store, module')
+                let instance =
+                    aomHeap.BeginCall()
+
+                    try
+                        let value = linker.Instantiate(store, module')
+                        aomHeap.EndCall(0) |> ignore
+                        value
+                    with error ->
+                        aomHeap.EndCall(0) |> ignore
+                        reraise ()
+
                 let start = instance.GetAction("_start")
 
                 if isNull start then
                     Some "module has no _start export"
                 else
-                    start.Invoke()
+                    aomHeap.BeginCall()
+
+                    try
+                        start.Invoke()
+                    finally
+                        aomHeap.EndCall(0) |> ignore
+
                     None
             with
             | :? TrapException as trap ->

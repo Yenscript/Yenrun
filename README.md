@@ -86,11 +86,28 @@ to instantiate with a missing-import error. Memory and fuel limits are enforced
 by the store; a trap or out-of-fuel condition is reported on stderr with exit
 code `1` and the instance is not reused.
 
+## AOM: deterministic object management
+
+Yenrun also provides **AOM**, an optional host-side object manager. AOM is *not a
+garbage collector*: there is no tracing, mark/sweep, or background collection.
+Objects are destroyed immediately when their last strong reference is released;
+slots are reused; strong cycles are rejected and cyclic graphs use weak fields.
+Host root sets cover event-handler and coroutine-style lifetimes.
+
+The ABI is exposed through `aom.*` imports and does not require Yenscript
+language or compiler changes. Legacy modules do not import it and run unchanged.
+See [docs/aom.md](docs/aom.md) for the ABI, ownership rules, limitations, tests,
+and the benchmark against the legacy Yenrun path. A Yenscript package using the
+ABI is in `examples/aom/aom.ysp`; its test module is compiled from
+`examples/aom/main.ys`.
+
 ## Tests
 
-`tests/Yenrun.Tests/fixtures` contains small wasm modules compiled with Yenscript and WABT
-1.0.42: `hello.wasm` (console output), `trap.wasm` (integer division trap), and
-`loop.wasm` (infinite loop for the fuel limit).
+`tests/Yenrun.Tests/fixtures` contains wasm modules compiled with Yenscript/WABT
+and small hand-written AOM fixtures: `hello.wasm` (console output), `trap.wasm`
+(integer division trap), `loop.wasm` (infinite loop for the fuel limit),
+`aom-api.wasm` (hand-written AOM ABI module, source in `aom-api.wat`), and
+`aom-yenscript.wasm` (compiled from `examples/aom/main.ys` with the AOM package).
 
 ## License
 
