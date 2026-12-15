@@ -109,14 +109,18 @@ else if (mode == "aom-loop")
         $"heapBytes={stats.HeapBytes} workingSetBefore={workingSetBefore} " +
         $"workingSetAfter={process.WorkingSet64} peakWorkingSet={process.PeakWorkingSet64}"));
 }
-else if (mode == "aom-batch-loop8" || mode == "aom-batch-loop16" || mode == "aom-batch-loop64")
+else if (mode == "aom-batch-loop8" || mode == "aom-batch-loop16" || mode == "aom-batch-loop64" ||
+         mode == "aom-batch-repeat8" || mode == "aom-batch-repeat16" || mode == "aom-batch-repeat64")
 {
     var batchSize = mode switch
     {
-        "aom-batch-loop8" => 8,
-        "aom-batch-loop16" => 16,
+        "aom-batch-loop8" or "aom-batch-repeat8" => 8,
+        "aom-batch-loop16" or "aom-batch-repeat16" => 16,
         _ => 64,
     };
+    var exportName = mode.Contains("repeat", StringComparison.Ordinal)
+        ? "run_linked_batch_repeat"
+        : "run_linked_batch";
     using var session = new AomSession(
         File.ReadAllBytes(Path.Combine(fixtureDirectory, "aom-api.wasm")),
         10_000_000_000,
@@ -128,7 +132,7 @@ else if (mode == "aom-batch-loop8" || mode == "aom-batch-loop16" || mode == "aom
     var roots = heap.CreateRootSet();
     var root = session.InvokeHandle("new_object", []);
     roots.Add(root);
-    var run = session.PrepareVoidExport3("run_linked_batch");
+    var run = session.PrepareVoidExport3(exportName);
     var stopwatch = Stopwatch.StartNew();
 
     run(root, Iterations, batchSize);
@@ -279,7 +283,7 @@ else if (mode == "legacy")
 }
 else
 {
-    Console.Error.WriteLine("usage: aom-benchmark [aom|aom-void|aom-loop|aom-batch-loop8|aom-batch-loop16|aom-batch-loop64|aom-two|aom-old|aom-batch|batch-many|kind4|legacy|alloc|noop|batch-noop|ping]");
+    Console.Error.WriteLine("usage: aom-benchmark [aom|aom-void|aom-loop|aom-batch-loop8|aom-batch-loop16|aom-batch-loop64|aom-batch-repeat8|aom-batch-repeat16|aom-batch-repeat64|aom-two|aom-old|aom-batch|batch-many|kind4|legacy|alloc|noop|batch-noop|ping]");
     return 2;
 }
 

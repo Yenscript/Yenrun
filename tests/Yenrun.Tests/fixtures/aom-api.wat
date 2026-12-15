@@ -5,6 +5,7 @@
   (import "aom" "new_linked_child" (func $new_linked_child (param i32 i32 i32 i32) (result i32)))
   (import "aom" "new_linked_child_void" (func $new_linked_child_void (param i32 i32 i32 i32)))
   (import "aom" "batch" (func $batch (param i32) (result i32)))
+  (import "aom" "batch_repeat" (func $batch_repeat (param i32 i32) (result i32)))
   (import "aom" "new_array" (func $new_array (result i32)))
   (import "aom" "new_string" (func $new_string (param i32 i32) (result i32)))
   (import "aom" "set_field" (func $set_field (param i32 i32 i32)))
@@ -488,4 +489,75 @@
         br 0
       end
     end)
+
+  (func (export "run_linked_batch_repeat") (param $root i32) (param $count i32) (param $batchSize i32)
+    (local $i i32)
+    (local $base i32)
+    ;; Table at 4096 bytes: [elementCount, stride=4, commandCount, commands...].
+    i32.const 4096
+    local.get $batchSize
+    i32.const 6
+    i32.mul
+    i32.const 1
+    i32.add
+    i32.store
+    i32.const 4100
+    i32.const 4
+    i32.store
+    i32.const 4104
+    local.get $batchSize
+    i32.store
+    block
+      loop
+        local.get $i
+        local.get $batchSize
+        i32.ge_s
+        br_if 1
+        local.get $i
+        i32.const 24
+        i32.mul
+        i32.const 4108
+        i32.add
+        local.set $base
+        local.get $base
+        i32.const 17
+        i32.store
+        local.get $base
+        i32.const 4
+        i32.add
+        local.get $root
+        i32.store
+        local.get $base
+        i32.const 8
+        i32.add
+        i32.const 0
+        i32.store
+        local.get $base
+        i32.const 12
+        i32.add
+        i32.const 0
+        i32.store
+        local.get $base
+        i32.const 16
+        i32.add
+        i32.const 0
+        i32.store
+        local.get $base
+        i32.const 20
+        i32.add
+        i32.const -1
+        i32.store
+        local.get $i
+        i32.const 1
+        i32.add
+        local.set $i
+        br 0
+      end
+    end
+    i32.const 4096
+    local.get $count
+    local.get $batchSize
+    i32.div_s
+    call $batch_repeat
+    drop)
 )

@@ -459,6 +459,35 @@ public sealed class AomTests
     }
 
     [Fact]
+    public void BatchRepeatRunsPreparedLinkedChildTable()
+    {
+        using var session = OpenSession("aom-api.wasm");
+        var heap = session.Heap;
+        var roots = heap.CreateRootSet();
+        var root = session.InvokeHandle("new_object", []);
+        roots.Add(root);
+
+        var run = session.PrepareVoidExport3("run_linked_batch_repeat");
+        run(root, 10_000, 8);
+
+        var stats = heap.Stats;
+        Assert.Equal(3, stats.LiveObjects);
+        Assert.Equal(4, stats.SlotsAllocated);
+        Assert.True(stats.SlotsReused > 10_000);
+
+        var first = session.InvokeHandle("get_field", [root, 0]);
+        var second = session.InvokeHandle("get_field", [first, 0]);
+        var weak = session.InvokeHandle("get_weak_field", [second, 0]);
+        Assert.Equal(first, weak);
+        heap.Release(weak);
+        heap.Release(second);
+        heap.Release(first);
+
+        roots.Remove(root);
+        Assert.Equal(0, heap.Stats.LiveObjects);
+    }
+
+    [Fact]
     public void WeakFieldsDoNotAliasReusedSlots()
     {
         var heap = new AomHeap(1_000);

@@ -1075,6 +1075,162 @@ module AomHost =
 
                 executed
 
+        /// Executes the same command table many times. The table is parsed and
+        /// validated once, then only side-effecting/primitive commands are
+        /// executed; handle-producing commands are rejected so repeated calls
+        /// cannot accumulate temporary references beyond the call scope.
+        let executeBatchRepeat (memory: Memory) (tablePointer: int) (iterations: int) : int =
+            let batchFail message = raise (TrapException("AOM: " + message))
+
+            if iterations < 0 then
+                batchFail "negative batch repeat count"
+
+            if tablePointer <= 0 || (tablePointer &&& 3) <> 0 then
+                batchFail "invalid batch table"
+
+            match box memory with
+            | null -> batchFail "missing memory export"
+            | _ ->
+                let memoryInts = memory.GetSpan<int>(0)
+                let baseIndex = tablePointer >>> 2
+
+                if baseIndex < 0 || baseIndex + 2 > memoryInts.Length then
+                    batchFail "invalid batch table"
+
+                let elementCount = memoryInts.[baseIndex]
+                let stride = memoryInts.[baseIndex + 1]
+
+                if stride <> 4 then
+                    batchFail "invalid batch table stride"
+
+                if elementCount < 1 || elementCount > 1_000_000 then
+                    batchFail "invalid batch table size"
+
+                if baseIndex + 2 + elementCount > memoryInts.Length then
+                    batchFail "invalid batch table range"
+
+                let commandCount = memoryInts.[baseIndex + 2]
+
+                if commandCount < 0 || commandCount > 1_000_000 then
+                    batchFail "invalid batch command count"
+
+                let required = 1L + int64 commandCount * 6L
+
+                if required > int64 elementCount then
+                    batchFail "batch table too small for commands"
+
+                let total = int64 iterations * int64 commandCount
+
+                if total > int64 Int32.MaxValue then
+                    batchFail "batch repeat result overflow"
+
+                let resultCount = int elementCount - int required
+
+                if resultCount > batchResultValues.Length then
+                    batchResultValues <- Array.zeroCreate<int> resultCount
+                    batchResultSet <- Array.zeroCreate<bool> resultCount
+
+                let commandBase = baseIndex + 3
+                let resultBase = baseIndex + 3 + commandCount * 6
+                let opcodes = Array.zeroCreate<int> commandCount
+                let argA = Array.zeroCreate<int> commandCount
+                let argB = Array.zeroCreate<int> commandCount
+                let argC = Array.zeroCreate<int> commandCount
+                let argD = Array.zeroCreate<int> commandCount
+                let resultSlots = Array.zeroCreate<int> commandCount
+
+                for commandIndex in 0 .. commandCount - 1 do
+                    let baseIndex = commandBase + commandIndex * 6
+                    let opcode = memoryInts.[baseIndex]
+                    let resultSlot = memoryInts.[baseIndex + 5]
+
+                    if resultSlot < -1 || resultSlot >= resultCount then
+                        batchFail "batch result slot out of range"
+
+                    match opcode with
+                    | 3
+                    | 5
+                    | 7
+                    | 9
+                    | 10
+                    | 11
+                    | 12
+                    | 13
+                    | 17 -> ()
+                    | 0
+                    | 1
+                    | 2
+                    | 4
+                    | 6
+                    | 8
+                    | 14
+                    | 15
+                    | 16 ->
+                        batchFail "batch_repeat does not allow handle-producing commands"
+                    | _ -> batchFail ("unknown batch opcode " + string opcode)
+
+                    opcodes.[commandIndex] <- opcode
+                    argA.[commandIndex] <- memoryInts.[baseIndex + 1]
+                    argB.[commandIndex] <- memoryInts.[baseIndex + 2]
+                    argC.[commandIndex] <- memoryInts.[baseIndex + 3]
+                    argD.[commandIndex] <- memoryInts.[baseIndex + 4]
+                    resultSlots.[commandIndex] <- resultSlot
+
+                let resolve (raw: int) =
+                    if raw < 0 then
+                        if raw = Int32.MinValue then
+                            batchFail "invalid batch result reference"
+
+                        let slot = -raw - 1
+
+                        if slot < 0 || slot >= resultCount then
+                            batchFail "batch result reference out of range"
+
+                        if not batchResultSet.[slot] then
+                            batchFail "batch result referenced before it was produced"
+
+                        batchResultValues.[slot]
+                    else
+                        raw
+
+                for _ in 0 .. iterations - 1 do
+                    if resultCount > 0 then
+                        Array.Clear(batchResultSet, 0, resultCount)
+
+                    for commandIndex in 0 .. commandCount - 1 do
+                        let opcode = opcodes.[commandIndex]
+                        let rawA = argA.[commandIndex]
+                        let rawB = argB.[commandIndex]
+                        let rawC = argC.[commandIndex]
+                        let rawD = argD.[commandIndex]
+                        let resultSlot = resultSlots.[commandIndex]
+                        let mutable produced = 0
+
+                        match opcode with
+                        | 3 -> heap.SetField(resolve rawA, resolve rawB, resolve rawC)
+                        | 5 -> heap.SetWeakField(resolve rawA, resolve rawB, resolve rawC)
+                        | 7 -> heap.ArrayPush(resolve rawA, resolve rawB)
+                        | 9 -> heap.ArraySet(resolve rawA, resolve rawB, resolve rawC)
+                        | 10 -> produced <- heap.ArrayLength(resolve rawA)
+                        | 11 -> produced <- heap.StringLength(resolve rawA)
+                        | 12 -> produced <- heap.StringByte(resolve rawA, resolve rawB)
+                        | 13 -> produced <- heap.Kind(resolve rawA)
+                        | 17 ->
+                            heap.CreateLinkedChildVoid(
+                                resolve rawA,
+                                resolve rawB,
+                                resolve rawC,
+                                resolve rawD
+                            )
+                        | _ -> batchFail ("unknown batch opcode " + string opcode)
+
+                        if resultSlot >= 0 then
+                            batchResultSet.[resultSlot] <- true
+                            batchResultValues.[resultSlot] <- produced
+                            memoryInts.[resultBase + resultSlot] <- produced
+
+                int total
+
         // Plain typed delegates avoid the extra Caller parameter on all AOM
         // operations that do not need to read Wasm memory.
         linker.DefineFunction(
@@ -1083,6 +1239,15 @@ module AomHost =
             Func<int, int>(fun tablePointer ->
                 match memoryRef.Value with
                 | Some memory -> executeBatch memory tablePointer
+                | None -> raise (TrapException("AOM: missing memory export")))
+        )
+
+        linker.DefineFunction(
+            "aom",
+            "batch_repeat",
+            Func<int, int, int>(fun tablePointer iterations ->
+                match memoryRef.Value with
+                | Some memory -> executeBatchRepeat memory tablePointer iterations
                 | None -> raise (TrapException("AOM: missing memory export")))
         )
 
