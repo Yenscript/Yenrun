@@ -456,6 +456,15 @@ public sealed class AomTests
         Assert.Equal(4, afterLoop.SlotsAllocated);
         Assert.True(afterLoop.SlotsReused > 15_000);
 
+        var first = session.InvokeHandle("get_field", [root, 0]);
+        var second = session.InvokeHandle("get_field", [first, 0]);
+        var weak = session.InvokeHandle("get_weak_field", [second, 0]);
+        Assert.Equal(first, weak);
+        heap.Release(weak);
+        heap.Release(second);
+        heap.Release(first);
+        Assert.Equal(3, heap.Stats.LiveObjects);
+
         roots.Remove(root);
         Assert.Equal(0, heap.Stats.LiveObjects);
     }

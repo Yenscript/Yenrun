@@ -45,7 +45,7 @@ type AomHeap(maxObjects: int) =
     let handleChunks = ResizeArray<int[]>()
     let handleChunkLive = ResizeArray<int>()
     let emptyChunk = Array.empty<int>
-    let mutable handleCount = 0
+    let mutable liveCount = 0
     let mutable nextHandle = 1
     let slotCacheSize = 1024
     let slotCacheKeys = Array.zeroCreate<int> slotCacheSize
@@ -82,7 +82,6 @@ type AomHeap(maxObjects: int) =
         let chunk = ensureChunk chunkIndex
         chunk.[handle &&& chunkMask] <- index + 1
         handleChunkLive.[chunkIndex] <- handleChunkLive.[chunkIndex] + 1
-        handleCount <- handleCount + 1
 
     let handleFind (handle: int) =
         let chunkIndex = handle >>> chunkBits
@@ -115,7 +114,6 @@ type AomHeap(maxObjects: int) =
                     chunk.[offset] <- 0
                     let live = handleChunkLive.[chunkIndex] - 1
                     handleChunkLive.[chunkIndex] <- live
-                    handleCount <- handleCount - 1
 
                     // Chunks below the current allocation chunk will never
                     // receive new handles again, so an empty one can be freed.
@@ -125,9 +123,29 @@ type AomHeap(maxObjects: int) =
     let handleClear () =
         handleChunks.Clear()
         handleChunkLive.Clear()
-        handleCount <- 0
 
     let fail message = raise (TrapException("AOM: " + message))
+
+    /// Assigns a handle lazily to an object that was created internally and has
+    /// not been exposed to the module yet. Exposed strong fields call this on
+    /// read; objects that are only traversed internally avoid handle-table work.
+    let ensureHandle (index: int) =
+        let slot = slots.[index]
+
+        if slot.Handle <> 0 then
+            slot.Handle
+        else
+            if nextHandle = Int32.MaxValue then
+                fail "handle space exhausted"
+
+            let handle = nextHandle
+            nextHandle <- handle + 1
+            slot.Handle <- handle
+            handleAdd handle index
+            let cacheIndex = handle &&& (slotCacheSize - 1)
+            slotCacheKeys.[cacheIndex] <- handle
+            slotCacheValues.[cacheIndex] <- index
+            handle
 
     let ensureFieldCapacity (slot: AomSlot) (required: int) =
         if required > slot.Fields.Length then
@@ -208,17 +226,21 @@ type AomHeap(maxObjects: int) =
                 if currentSlot.RefCount = 0 then
                     let currentHandle = currentSlot.Handle
                     let childCount = currentSlot.FieldCount
-                    handleRemove currentHandle
-                    let cacheIndex = currentHandle &&& (slotCacheSize - 1)
 
-                    if slotCacheKeys.[cacheIndex] = currentHandle then
-                        slotCacheKeys.[cacheIndex] <- 0
+                    if currentHandle <> 0 then
+                        handleRemove currentHandle
+                        let cacheIndex = currentHandle &&& (slotCacheSize - 1)
+
+                        if slotCacheKeys.[cacheIndex] = currentHandle then
+                            slotCacheKeys.[cacheIndex] <- 0
 
                     currentSlot.Kind <- -1
+                    currentSlot.Handle <- 0
                     currentSlot.WeakCount <- 0
                     currentSlot.Bytes <- Array.empty
                     freeSlots.Push currentIndex
                     totalDestroyed <- totalDestroyed + 1
+                    liveCount <- liveCount - 1
 
                     for childPosition in 0 .. childCount - 1 do
                         let encoded = currentSlot.Fields.[childPosition]
@@ -281,8 +303,8 @@ type AomHeap(maxObjects: int) =
 
             found
 
-    let newSlot (kind: int) =
-        if handleCount >= maxObjects then
+    let newSlotCore (kind: int) (assignHandle: bool) : int =
+        if liveCount >= maxObjects then
             fail "heap object limit exceeded"
 
         let index, reused =
@@ -305,22 +327,33 @@ type AomHeap(maxObjects: int) =
                 visitMarks.Add 0
                 created
 
-        if nextHandle = Int32.MaxValue then
-            fail "handle space exhausted"
-
-        let handle = nextHandle
-        nextHandle <- nextHandle + 1
-        slot.Handle <- handle
-        handleAdd handle index
-        let cacheIndex = handle &&& (slotCacheSize - 1)
-        slotCacheKeys.[cacheIndex] <- handle
-        slotCacheValues.[cacheIndex] <- index
+        liveCount <- liveCount + 1
         totalAllocated <- totalAllocated + 1
 
         if reused then
             slotsReused <- slotsReused + 1
 
-        handle
+        if assignHandle then
+            if nextHandle = Int32.MaxValue then
+                fail "handle space exhausted"
+
+            let handle = nextHandle
+            nextHandle <- nextHandle + 1
+            slot.Handle <- handle
+            handleAdd handle index
+            let cacheIndex = handle &&& (slotCacheSize - 1)
+            slotCacheKeys.[cacheIndex] <- handle
+            slotCacheValues.[cacheIndex] <- index
+        else
+            slot.Handle <- 0
+
+        index
+
+    let newSlot (kind: int) =
+        let index = newSlotCore kind true
+        slots.[index].Handle
+
+    let newSlotInternal (kind: int) = newSlotCore kind false
 
     member _.MaxObjects = maxObjects
     member _.CreateObject() = newSlot 0
@@ -474,8 +507,7 @@ type AomHeap(maxObjects: int) =
         if previous <> 0 then
             releaseIndex (previous - 1)
 
-        let secondHandle = newSlot 0
-        let secondIndex = slotIndex secondHandle
+        let secondIndex = newSlotInternal 0
         let firstSlot = slots.[firstIndex]
         let secondSlot = slots.[secondIndex]
 
@@ -556,7 +588,7 @@ type AomHeap(maxObjects: int) =
             else
                 let childIndex = encoded - 1
                 retainIndex childIndex
-                slots.[childIndex].Handle
+                ensureHandle childIndex
 
     member _.SetWeakField(objectHandle: int, index: int, value: int) =
         if index < 0 then
@@ -639,7 +671,7 @@ type AomHeap(maxObjects: int) =
         else
             let childIndex = encoded - 1
             retainIndex childIndex
-            slots.[childIndex].Handle
+            ensureHandle childIndex
 
     member _.ArraySet(arrayHandle: int, index: int, value: int) =
         if index < 0 then
@@ -704,7 +736,7 @@ type AomHeap(maxObjects: int) =
                     + int64 slot.WeakCount * 4L
                     + int64 slot.Bytes.Length
 
-        { LiveObjects = handleCount
+        { LiveObjects = liveCount
           SlotsAllocated = slots.Count
           FreeSlots = freeSlots.Count
           SlotsReused = slotsReused
@@ -755,6 +787,7 @@ type AomHeap(maxObjects: int) =
 
         rootSets.Clear()
         handleClear ()
+        liveCount <- 0
         freeSlots.Clear()
         slots.Clear()
         tempHandles.Clear()

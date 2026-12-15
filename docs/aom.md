@@ -265,6 +265,10 @@ The hot path avoids the main allocations and repeated lookups:
 - `new_linked_child_void` creates the same graph without returning a handle or
   registering a temporary reference. A Wasm loop can therefore replace the graph
   many times in one exported call without accumulating temporaries.
+- The internal second object of a linked child is created handleless; a handle is
+  assigned lazily only if it is actually exposed through `get_field`/`array_get`.
+  Unexposed objects skip handle-table add/remove and cache work; `LiveObjects` is
+  tracked independently from the handle table.
 - `batch` executes many AOM operations from a Yenscript `table<int>` in one host
   call, with optional result forwarding between commands.
 - The host captures the module's `Memory` after instantiation, so `batch` and
@@ -314,7 +318,7 @@ numbers are machine-dependent and vary with host load):
 | Metric | Legacy `Runtime.run` | AOM `AomSession` (internal loop, void create) |
 | --- | --- | --- |
 | Iterations | 1,000,000 | 1,000,000 |
-| Elapsed | ~108 ms | ~179 ms |
+| Elapsed | ~108 ms | ~175 ms |
 | Peak working set | ~96 MB | ~39 MB |
 | AOM live objects / heap | n/a | 3 objects / 108 bytes |
 | Allocated handles / destroyed | n/a | 2,000,001 / 1,999,998 |
