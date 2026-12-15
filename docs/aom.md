@@ -317,6 +317,41 @@ loop; AOM memory stays bounded (4 slots, 3 live objects, 108 heap bytes) after
 two million creations. These numbers are a microbenchmark, not a general-purpose
 runtime or memory-manager comparison.
 
+## Historical stage benchmark
+
+Run:
+
+```sh
+pwsh benchmarks/AomBenchmark/compare-stages.ps1 -Runs 3
+```
+
+The harness creates detached `git worktree`s for each benchmarked commit, builds
+that commit's benchmark, runs the modes in round-robin rounds, and writes
+[stage-results.md](../benchmarks/AomBenchmark/stage-results.md) with medians and
+per-run values. It compares:
+
+- the default AOM path at each optimization stage;
+- the original five-import workload across the later stages;
+- the batched ABI against individual imports;
+- the legacy `Runtime.run` baseline.
+
+Summary of the checked-in run (1,000,000 iterations, median of 3, machine-dependent):
+
+| Stage | Commit | Change | Median |
+| --- | --- | --- | ---: |
+| 1 | `17b77b7` | Initial AOM reference counting | 1,533.7 ms |
+| 2 | `ca530c5` | Typed delegates/caches | 710.1 ms |
+| 3 | `1fe983f` | Heap map/fields and cycle fast path | 500.5 ms |
+| 4 | `775de7c` | Composite `new_child`, chunked handle table | 470.4 ms |
+| 5 | `568c6a3` | Two imports + prepared exports | 323.1 ms |
+| 6 | `1e57381` | Batched ABI added; 2-import composite fastest | 320.9 ms |
+
+The same five-import workload drops from ~545 ms (stage 4) to ~415–419 ms
+(stages 5–6) thanks to prepared exports and heap improvements. A two-command
+batch is slower than the two-import composite (~336 ms vs ~321 ms) because of
+fixed table-read overhead; a four-command batch is roughly equal to four imports
+(~302 ms vs ~304 ms). The legacy baseline is ~141 ms in the same run.
+
 ## Tests
 
 `tests/Yenrun.Tests/AomTests.cs` covers:
