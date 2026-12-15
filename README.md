@@ -97,18 +97,25 @@ code `1` and the instance is not reused.
 
 ## AOM: deterministic object management
 
-Yenrun also provides **AOM**, an optional host-side object manager. AOM is *not a
-garbage collector*: there is no tracing, mark/sweep, or background collection.
-Objects are destroyed immediately when their last strong reference is released;
-slots are reused; strong cycles are rejected and cyclic graphs use weak fields.
-Host root sets cover event-handler and coroutine-style lifetimes.
+Yenrun also provides **AOM**, an optional host-side object manager. AOM is
+**opt-in**: a module that does not import `aom.*` uses the ordinary Yenscript
+linear-memory allocator, and Yenrun does not automatically convert its strings,
+tables, or allocations. To use AOM, import the `aom` package explicitly and
+follow its ownership rules.
+
+AOM is *not a garbage collector*: there is no tracing, mark/sweep, or background
+collection. Objects are destroyed immediately when their last strong reference
+is released; slots are reused; strong cycles are rejected and cyclic graphs use
+weak fields. Host root sets cover event-handler and coroutine-style lifetimes.
+`yenrun run` executes `_start` once and has no host root API; long-running hosts
+use `AomSession`.
 
 The ABI is exposed through `aom.*` imports and does not require Yenscript
 language or compiler changes. Legacy modules do not import it and run unchanged.
-See [docs/aom.md](docs/aom.md) for the ABI, ownership rules, limitations, tests,
-and the benchmark against the legacy Yenrun path. A Yenscript package using the
-ABI is in `examples/aom/aom.ysp`; its test module is compiled from
-`examples/aom/main.ys`.
+See [docs/aom.md](docs/aom.md) for the quick-start checklist, ABI, ownership
+rules, limitations, tests, and the benchmark against the legacy Yenrun path. A
+Yenscript package using the ABI is in `examples/aom/aom.ysp`; its test module is
+compiled from `examples/aom/main.ys`.
 
 ## Tests
 

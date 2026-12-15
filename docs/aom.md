@@ -10,6 +10,63 @@ AOM is implemented in `Yenrun.Core` only. It does not require changes to the
 Yenscript language, compiler, or existing user source. Legacy modules keep their
 current linear-memory allocation behavior and remain compatible.
 
+## Is AOM automatic?
+
+**No. AOM is available in Yenrun, but a program opts in explicitly.**
+
+- If a module does not import `aom.*`, it uses the legacy Yenscript
+  linear-memory allocator. Yenrun does not intercept `alloc`/`free`, convert the
+  module's strings/tables, or apply reference counting to them.
+- A module opts in by importing functions from `"aom"`. A Yenscript program can
+  use the ordinary `.ysp` package in `examples/aom/aom.ysp`; no compiler or build
+  change is required. Yenrun already registers the host imports.
+- AOM objects are separate host-side objects, not Yenscript `table<T>` or string
+  values. Converting between them requires explicit ABI calls.
+- AOM is deterministic reference counting, not a garbage collector. Follow the
+  ownership rules below: handles returned by creation/read operations are owned;
+  store them in an object/array/root set or release them. Temporary handles are
+  released when the exported call returns. Strong cycles trap; represent cycles
+  with weak fields.
+- `yenrun run` calls `_start` once and has no host root API. For long-running or
+  event-handler lifetimes, create an `AomSession` and use root sets from the host.
+
+Minimal opt-in module:
+
+```yenscript
+using package "aom.ysp" as aom;
+
+export fn tick(root: int) {
+    aom:newLinkedChildVoid(root, 0, 0, 0);
+}
+```
+
+Host-side session:
+
+```csharp
+using var session = new AomSession(
+    wasmBytes, fuel: 10_000_000_000, maxMemoryMiB: 256, maxObjects: 10_000,
+    TextWriter.Null, TextWriter.Null);
+
+var heap = session.Heap;
+var roots = heap.CreateRootSet();
+var root = heap.CreateObject();
+roots.Add(root);
+
+session.InvokeVoid("tick", [root]);
+
+// The graph is destroyed immediately when the last root is released.
+roots.Remove(root);
+```
+
+Before using AOM, check:
+
+- Do not expect automatic GC or automatic conversion of Yenscript tables/strings.
+- Release or root every owned handle; do not use a handle after releasing it.
+- Do not keep a temporary handle after the exported call returns unless it was
+  stored in a strong field/array or transferred into a root set.
+- Use weak fields for parent/back references; strong cycles are rejected.
+- Use `AomSession` when the host must control lifetimes across multiple calls.
+
 ## Why this is not transparent for legacy modules
 
 The existing Yenscript ABI exports `alloc`/`free`, but generated code owns the
