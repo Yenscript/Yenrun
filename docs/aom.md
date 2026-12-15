@@ -31,7 +31,7 @@ through a normal `.ysp` package (see `examples/aom/aom.ysp`).
 - Object kinds: `0` object, `1` array/table, `2` string. Strings are immutable
   UTF-8 byte arrays copied from module memory; objects have strong and weak
   fields; arrays hold strong handles.
-- Handles returned by `new_object`, `new_array`, `new_string`, `get_field`,
+- Handles returned by `new_object`, `new_child`, `new_array`, `new_string`, `get_field`,
   `get_weak_field`, `array_get`, and handle-returning exports are **owned
   references**. The caller must either release them or transfer them into a root
   set/object/array.
@@ -53,6 +53,7 @@ Imports are exported by the host in module `"aom"`:
 | Import | Signature | Behavior |
 | --- | --- | --- |
 | `new_object` | `() -> i32` | New empty object; returns an owned handle |
+| `new_child` | `(parent, index) -> i32` | Create an empty object and store it as a strong field of `parent`; returns an owned handle. Safe without a cycle search because the new object has no outgoing edges |
 | `new_array` | `() -> i32` | New empty array/table; returns an owned handle |
 | `new_string` | `(ptr: i32, len: i32) -> i32` | Copy strict UTF-8 bytes from module memory (range-checked); returns an owned handle |
 | `set_field` | `(object, index, value) -> ()` | Store a strong field (grows fields, retains `value`, rejects strong cycles) |
@@ -181,22 +182,25 @@ The hot path avoids the main allocations and repeated lookups:
   `Action<...>`) instead of looking up a `Function` and building `ValueBox`
   arrays on every call; the last function per arity is cached as well.
 - Strong references inside objects/arrays are stored as slot indices; handles
-  are resolved only at the ABI boundary. A custom open-addressing integer map
-  (with tombstone reuse) replaces `Dictionary<int,int>`, and a fixed-size
-  direct-mapped handle→slot cache handles repeated lookups. Destruction
-  invalidates cache entries.
+  are resolved only at the ABI boundary. Handles map to slots through a chunked
+  table (4096-entry chunks, empty old chunks released) plus a fixed-size
+  direct-mapped cache for repeated lookups. Destruction invalidates cache
+  entries.
 - Object fields and weak fields use retained `int[]` storage with explicit
   counts instead of per-object `ResizeArray` instances; slots and their arrays
   are cleared and reused rather than reallocated.
 - Strong-cycle checks reuse a stack and mark array, with a leaf fast path;
   destruction uses a reusable work stack. Neither operation allocates a new
   collection per field write.
+- Composite `new_child`/`AomHeap.CreateChild` creates and attaches a child in one
+  host call, with no cycle search for the new empty object. The benchmark's hot
+  path drops from five host imports to three.
 - A handle returned directly from an export transfers its temporary reference to
   the host instead of doing an extra retain/release pair.
 - Temporary-handle tracking and call scopes are reused across invocations.
 
 For the 1,000,000-step AOM benchmark, the optimized implementation is roughly
-3× faster than the initial reference-counting implementation (~1.29 s → ~0.44 s
+3.7× faster than the initial reference-counting implementation (~1.29 s → ~0.35 s
 on the development machine), while retaining bounded memory and immediate
 destruction semantics.
 
@@ -207,11 +211,13 @@ Run:
 ```sh
 dotnet run --project benchmarks/AomBenchmark/AomBenchmark.csproj -c Release -- legacy
 dotnet run --project benchmarks/AomBenchmark/AomBenchmark.csproj -c Release -- aom
+dotnet run --project benchmarks/AomBenchmark/AomBenchmark.csproj -c Release -- aom-old
 ```
 
-`alloc`, `noop`, and `ping` are optional diagnostic modes that measure
-one-handle allocation, bare export-invocation overhead, and five `kind` host
-imports with minimal heap work.
+`aom-old` runs the same workload with the original five-import
+`new_object`/`set_field` sequence. `alloc`, `noop`, and `ping` are optional
+diagnostic modes that measure one-handle allocation, bare export-invocation
+overhead, and five `kind` host imports with minimal heap work.
 
 The benchmark uses 1,000,000 iterations. `legacy` runs a Yenscript-compiled loop
 that allocates two linear-memory tables per iteration and never frees them until
@@ -222,25 +228,29 @@ handle, and reuses AOM storage.
 Measured on the development machine (Windows x64, .NET 10, Wasmtime 50.0.1; the
 numbers are machine-dependent; elapsed is a median of three runs):
 
-| Metric | Legacy `Runtime.run` | AOM `AomSession` |
+| Metric | Legacy `Runtime.run` | AOM `AomSession` (`new_child`) |
 | --- | --- | --- |
 | Iterations | 1,000,000 | 1,000,000 |
-| Elapsed | ~104–113 ms | ~435 ms |
-| Peak working set | ~95 MB | ~43.4 MB |
-| Working set after | ~31.5 MB | ~43.4 MB |
+| Elapsed | ~94 ms | ~351 ms |
+| Peak working set | ~96 MB | ~43.7 MB |
+| Working set after | ~32.8 MB | ~43.6 MB |
 | AOM live objects / heap | n/a | 3 objects / 108 bytes |
 | Allocated handles / destroyed | n/a | 2,000,001 / 1,999,998 |
-| Reused slots | n/a | 1,999,996 (5 slots total) |
+| Reused slots | n/a | 1,999,997 (4 slots total) |
 
-For reference, the optimized diagnostic modes measure ~97 ms for 1,000,000
-bare (`noop`) export invocations, ~212 ms for 1,000,000 `new_object`+release
-round trips, and ~294 ms for 1,000,000 five-import `kind` calls with minimal
+The original five-import sequence (`aom-old`) measures ~410 ms on the same
+machine, so the composite `new_child` path saves roughly 14% in this
+import-heavy workload.
+
+For reference, the optimized diagnostic modes measure ~99 ms for 1,000,000
+bare (`noop`) export invocations, ~191 ms for 1,000,000 `new_object`+release
+round trips, and ~281 ms for 1,000,000 five-import `kind` calls with minimal
 heap work.
 
 Interpretation: AOM deliberately trades throughput for deterministic memory use:
 each AOM operation crosses the Wasm host-import boundary, while the legacy loop
 keeps allocations inside Wasm. The legacy linear-memory workload grows with the
-loop; AOM memory stays bounded (5 slots, 3 live objects, 108 heap bytes) after
+loop; AOM memory stays bounded (4 slots, 3 live objects, 108 heap bytes) after
 two million creations. These numbers are a microbenchmark, not a general-purpose
 runtime or memory-manager comparison.
 
@@ -253,6 +263,7 @@ runtime or memory-manager comparison.
 - weak cycles, rejection of strong cycles, and dead weak targets;
 - nested objects, arrays, strings, invalid handles/kinds/bounds;
 - sparse fields, reused slots, and stale-value isolation;
+- composite `new_child` creation in the AOM ABI;
 - long-running Wasm calls with bounded live objects/slots;
 - a Yenscript-compiled module using `examples/aom/aom.ysp` without compiler changes;
 - instance disposal and legacy runner compatibility.

@@ -39,18 +39,20 @@ type AomHeap(maxObjects: int) =
     let tempHandles = ResizeArray<int>()
     let maxFieldsPerObject = 1_000_000
     let maxArrayLength = 1_000_000
-    let mutable mapCapacity = 16
-    let mutable mapKeys = Array.zeroCreate<int> mapCapacity
-    let mutable mapValues = Array.zeroCreate<int> mapCapacity
-    let mutable mapCount = 0
-    let mutable mapUsed = 0
+    let chunkBits = 12
+    let chunkSize = 1 <<< chunkBits
+    let chunkMask = chunkSize - 1
+    let handleChunks = ResizeArray<int[]>()
+    let handleChunkLive = ResizeArray<int>()
+    let emptyChunk = Array.empty<int>
+    let mutable handleCount = 0
+    let mutable nextHandle = 1
     let slotCacheSize = 1024
     let slotCacheKeys = Array.zeroCreate<int> slotCacheSize
     let slotCacheValues = Array.zeroCreate<int> slotCacheSize
     let visitMarks = ResizeArray<int>()
     let visitStack = ResizeArray<int>()
     let pendingDestroy = Stack<int>()
-    let mutable nextHandle = 1
     let mutable totalAllocated = 0
     let mutable totalDestroyed = 0
     let mutable slotsReused = 0
@@ -61,103 +63,69 @@ type AomHeap(maxObjects: int) =
         if maxObjects <= 0 then
             invalidArg "maxObjects" "must be positive"
 
-    let mapRehash (newCapacity: int) =
-        let oldKeys = mapKeys
-        let oldValues = mapValues
-        mapCapacity <- newCapacity
-        mapKeys <- Array.zeroCreate<int> newCapacity
-        mapValues <- Array.zeroCreate<int> newCapacity
-        let mask = newCapacity - 1
+    let ensureChunk (chunkIndex: int) =
+        while handleChunks.Count <= chunkIndex do
+            handleChunks.Add emptyChunk
+            handleChunkLive.Add 0
 
-        for position in 0 .. oldKeys.Length - 1 do
-            let key = oldKeys.[position]
+        let chunk = handleChunks.[chunkIndex]
 
-            if key > 0 then
-                let mutable index = key &&& mask
+        if chunk.Length = 0 then
+            let created = Array.zeroCreate<int> chunkSize
+            handleChunks.[chunkIndex] <- created
+            created
+        else
+            chunk
 
-                while mapKeys.[index] <> 0 do
-                    index <- (index + 1) &&& mask
+    let handleAdd (handle: int) (index: int) =
+        let chunkIndex = handle >>> chunkBits
+        let chunk = ensureChunk chunkIndex
+        chunk.[handle &&& chunkMask] <- index + 1
+        handleChunkLive.[chunkIndex] <- handleChunkLive.[chunkIndex] + 1
+        handleCount <- handleCount + 1
 
-                mapKeys.[index] <- key
-                mapValues.[index] <- oldValues.[position]
+    let handleFind (handle: int) =
+        let chunkIndex = handle >>> chunkBits
 
-        mapUsed <- mapCount
+        if chunkIndex < handleChunks.Count then
+            let chunk = handleChunks.[chunkIndex]
 
-    let rec mapAdd (key: int) (value: int) =
-        let mask = mapCapacity - 1
-        let mutable index = key &&& mask
-        let mutable tombstone = -1
-        let mutable existing = false
+            if chunk.Length = 0 then
+                -1
+            else
+                let encoded = chunk.[handle &&& chunkMask]
 
-        while not existing && mapKeys.[index] <> 0 do
-            if mapKeys.[index] = key then
-                existing <- true
-            elif mapKeys.[index] = -1 && tombstone < 0 then
-                tombstone <- index
-
-            index <- (index + 1) &&& mask
-
-        if not existing then
-            if tombstone >= 0 then
-                mapKeys.[tombstone] <- key
-                mapValues.[tombstone] <- value
-                mapCount <- mapCount + 1
-            elif (mapUsed + 1) * 10 >= mapCapacity * 7 then
-                if (mapCount + 1) * 10 >= mapCapacity * 7 then
-                    mapRehash (mapCapacity * 2)
+                if encoded > 0 then
+                    encoded - 1
                 else
-                    mapRehash mapCapacity
+                    -1
+        else
+            -1
 
-                mapAdd key value
-            else
-                mapKeys.[index] <- key
-                mapValues.[index] <- value
-                mapCount <- mapCount + 1
-                mapUsed <- mapUsed + 1
+    let handleRemove (handle: int) =
+        let chunkIndex = handle >>> chunkBits
 
-    let mapFind (key: int) =
-        let mask = mapCapacity - 1
-        let mutable index = key &&& mask
-        let mutable result = -1
-        let mutable searching = true
+        if chunkIndex < handleChunks.Count then
+            let chunk = handleChunks.[chunkIndex]
 
-        while searching do
-            let currentKey = mapKeys.[index]
+            if chunk.Length > 0 then
+                let offset = handle &&& chunkMask
 
-            if currentKey = 0 then
-                searching <- false
-            elif currentKey = key then
-                result <- mapValues.[index]
-                searching <- false
-            else
-                index <- (index + 1) &&& mask
+                if chunk.[offset] > 0 then
+                    chunk.[offset] <- 0
+                    let live = handleChunkLive.[chunkIndex] - 1
+                    handleChunkLive.[chunkIndex] <- live
+                    handleCount <- handleCount - 1
 
-        result
+                    // Chunks below the current allocation chunk will never
+                    // receive new handles again, so an empty one can be freed.
+                    if live = 0 && chunkIndex < (nextHandle >>> chunkBits) then
+                        handleChunks.[chunkIndex] <- emptyChunk
 
-    let mapRemove (key: int) =
-        let mask = mapCapacity - 1
-        let mutable index = key &&& mask
-        let mutable searching = true
-
-        while searching do
-            let currentKey = mapKeys.[index]
-
-            if currentKey = 0 then
-                searching <- false
-            elif currentKey = key then
-                mapKeys.[index] <- -1
-                mapValues.[index] <- 0
-                mapCount <- mapCount - 1
-                searching <- false
-            else
-                index <- (index + 1) &&& mask
-
-    let mapClear () =
-        mapCapacity <- 16
-        mapKeys <- Array.zeroCreate<int> mapCapacity
-        mapValues <- Array.zeroCreate<int> mapCapacity
-        mapCount <- 0
-        mapUsed <- 0
+    let handleClear () =
+        handleChunks.Clear()
+        handleChunkLive.Clear()
+        handleCount <- 0
 
     let fail message = raise (TrapException("AOM: " + message))
 
@@ -184,7 +152,7 @@ type AomHeap(maxObjects: int) =
         if slotCacheKeys.[cacheIndex] = handle then
             slotCacheValues.[cacheIndex]
         else
-            let index = mapFind handle
+            let index = handleFind handle
 
             if index < 0 then
                 fail ("invalid or destroyed handle " + string handle)
@@ -240,7 +208,7 @@ type AomHeap(maxObjects: int) =
                 if currentSlot.RefCount = 0 then
                     let currentHandle = currentSlot.Handle
                     let childCount = currentSlot.FieldCount
-                    mapRemove currentHandle
+                    handleRemove currentHandle
                     let cacheIndex = currentHandle &&& (slotCacheSize - 1)
 
                     if slotCacheKeys.[cacheIndex] = currentHandle then
@@ -314,7 +282,7 @@ type AomHeap(maxObjects: int) =
             found
 
     let newSlot (kind: int) =
-        if mapCount >= maxObjects then
+        if handleCount >= maxObjects then
             fail "heap object limit exceeded"
 
         let index, reused =
@@ -343,7 +311,7 @@ type AomHeap(maxObjects: int) =
         let handle = nextHandle
         nextHandle <- nextHandle + 1
         slot.Handle <- handle
-        mapAdd handle index
+        handleAdd handle index
         let cacheIndex = handle &&& (slotCacheSize - 1)
         slotCacheKeys.[cacheIndex] <- handle
         slotCacheValues.[cacheIndex] <- index
@@ -374,6 +342,37 @@ type AomHeap(maxObjects: int) =
 
     member _.Retain(handle: int) = retainHandle handle
     member _.Release(handle: int) = releaseIndex (slotIndex handle)
+
+    /// Creates an object and stores it as a strong field of parent in one host
+    /// operation. The new object has no outgoing edges, so this cannot form a
+    /// cycle; attaching it is therefore safe without a graph search.
+    member _.CreateChild(parentHandle: int, index: int) : int =
+        if index < 0 then
+            fail "negative field index"
+
+        if index >= maxFieldsPerObject then
+            fail "field index too large"
+
+        let parentIndex = slotOfKind parentHandle 0
+        let parentSlot = slots.[parentIndex]
+        let childHandle = newSlot 0
+        let childIndex = slotIndex childHandle
+        let previous = if index < parentSlot.FieldCount then parentSlot.Fields.[index] else 0
+        ensureFieldCapacity parentSlot (index + 1)
+
+        if index >= parentSlot.FieldCount then
+            for gap in parentSlot.FieldCount .. index - 1 do
+                parentSlot.Fields.[gap] <- 0
+
+            parentSlot.FieldCount <- index + 1
+
+        retainIndex childIndex
+        parentSlot.Fields.[index] <- childIndex + 1
+
+        if previous <> 0 then
+            releaseIndex (previous - 1)
+
+        childHandle
 
     member _.SetField(objectHandle: int, index: int, value: int) =
         if index < 0 then
@@ -459,7 +458,7 @@ type AomHeap(maxObjects: int) =
             let value = slot.WeakFields.[index]
 
             if value <> 0 then
-                let targetIndex = mapFind value
+                let targetIndex = handleFind value
 
                 if targetIndex >= 0 then
                     retainIndex targetIndex
@@ -571,7 +570,7 @@ type AomHeap(maxObjects: int) =
                     + int64 slot.WeakCount * 4L
                     + int64 slot.Bytes.Length
 
-        { LiveObjects = mapCount
+        { LiveObjects = handleCount
           SlotsAllocated = slots.Count
           FreeSlots = freeSlots.Count
           SlotsReused = slotsReused
@@ -621,7 +620,7 @@ type AomHeap(maxObjects: int) =
             rootSet.Clear()
 
         rootSets.Clear()
-        mapClear ()
+        handleClear ()
         freeSlots.Clear()
         slots.Clear()
         tempHandles.Clear()
@@ -687,11 +686,22 @@ module AomHost =
         heap.TrackTemporary handle
         handle
 
+    let private newChild (heap: AomHeap) (parent: int) (index: int) =
+        let child = heap.CreateChild(parent, index)
+        heap.TrackTemporary child
+        child
+
     let defineImports (linker: Linker) (heap: AomHeap) =
         // Plain typed delegates avoid the extra Caller parameter on all AOM
         // operations that do not need to read Wasm memory.
         linker.DefineFunction("aom", "new_object", Func<int>(fun () -> temporary heap (heap.CreateObject())))
         linker.DefineFunction("aom", "new_array", Func<int>(fun () -> temporary heap (heap.CreateArray())))
+
+        linker.DefineFunction(
+            "aom",
+            "new_child",
+            Func<int, int, int>(fun parent index -> newChild heap parent index)
+        )
 
         linker.DefineFunction(
             "aom",

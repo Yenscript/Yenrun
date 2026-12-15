@@ -284,6 +284,29 @@ public sealed class AomTests
     }
 
     [Fact]
+    public void CompositeChildAbiCreatesAttachedObjectsWithoutLeaking()
+    {
+        using var session = OpenSession("aom-api.wasm");
+        var heap = session.Heap;
+        var roots = heap.CreateRootSet();
+        var root = session.InvokeHandle("new_object", []);
+        roots.Add(root);
+
+        for (var i = 0; i < 5_000; i++)
+        {
+            var result = session.InvokeHandle("step_child", [root]);
+            heap.Release(result);
+        }
+
+        var stats = heap.Stats;
+        Assert.Equal(3, stats.LiveObjects);
+        Assert.True(stats.SlotsAllocated < 50);
+        Assert.True(stats.SlotsReused > 5_000);
+        roots.Remove(root);
+        Assert.Equal(0, heap.Stats.LiveObjects);
+    }
+
+    [Fact]
     public void WasmStepLoopRunsLongWithoutLeakingCycles()
     {
         using var session = OpenSession("aom-api.wasm");

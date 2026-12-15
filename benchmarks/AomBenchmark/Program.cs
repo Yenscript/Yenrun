@@ -9,7 +9,7 @@ var fixtureDirectory = Path.Combine(AppContext.BaseDirectory, "fixtures");
 var process = Process.GetCurrentProcess();
 var workingSetBefore = process.WorkingSet64;
 
-if (mode == "aom")
+if (mode == "aom" || mode == "aom-old")
 {
     using var session = new AomSession(
         File.ReadAllBytes(Path.Combine(fixtureDirectory, "aom-api.wasm")),
@@ -22,11 +22,12 @@ if (mode == "aom")
     var roots = heap.CreateRootSet();
     var root = session.InvokeHandle("new_object", []);
     roots.Add(root);
+    var export = mode == "aom" ? "step_child" : "step";
     var stopwatch = Stopwatch.StartNew();
 
     for (var i = 0; i < Iterations; i++)
     {
-        var result = session.InvokeHandle("step", [root]);
+        var result = session.InvokeHandle(export, [root]);
         heap.Release(result);
     }
 
@@ -36,7 +37,7 @@ if (mode == "aom")
 
     Console.WriteLine(string.Create(
         CultureInfo.InvariantCulture,
-        $"mode=aom iterations={Iterations} elapsedMs={stopwatch.Elapsed.TotalMilliseconds:F1} " +
+        $"mode={mode} iterations={Iterations} elapsedMs={stopwatch.Elapsed.TotalMilliseconds:F1} " +
         $"live={stats.LiveObjects} slots={stats.SlotsAllocated} free={stats.FreeSlots} " +
         $"reused={stats.SlotsReused} allocated={stats.TotalAllocated} destroyed={stats.TotalDestroyed} " +
         $"heapBytes={stats.HeapBytes} workingSetBefore={workingSetBefore} " +
@@ -133,7 +134,7 @@ else if (mode == "legacy")
 }
 else
 {
-    Console.Error.WriteLine("usage: aom-benchmark [aom|legacy|alloc|noop|ping]");
+    Console.Error.WriteLine("usage: aom-benchmark [aom|aom-old|legacy|alloc|noop|ping]");
     return 2;
 }
 
