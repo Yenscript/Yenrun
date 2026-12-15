@@ -20,9 +20,11 @@ type private AomSlot() =
     member val RefCount = 0 with get, set
     member val Handle = 0 with get, set
     /// Strong references are stored as slot index + 1; 0 means null.
-    member val Fields = ResizeArray<int>() with get, set
+    member val Fields: int[] = Array.empty with get, set
+    member val FieldCount = 0 with get, set
     /// Weak references are stored as handles; handles are never reused.
-    member val WeakFields = ResizeArray<int>() with get, set
+    member val WeakFields: int[] = Array.empty with get, set
+    member val WeakCount = 0 with get, set
     member val Bytes: byte[] = Array.empty with get, set
 
 /// Host-side deterministically managed object heap used by the optional AOM
@@ -33,14 +35,18 @@ type AomHeap(maxObjects: int) =
     let strictUtf8 = UTF8Encoding(false, true)
     let slots = ResizeArray<AomSlot>()
     let freeSlots = Stack<int>()
-    let handleToSlot = Dictionary<int, int>()
     let rootSets = ResizeArray<AomRootSet>()
     let tempHandles = ResizeArray<int>()
     let maxFieldsPerObject = 1_000_000
     let maxArrayLength = 1_000_000
-    let handleCacheSize = 1024
-    let handleCacheKeys = Array.zeroCreate<int> handleCacheSize
-    let handleCacheSlots = Array.zeroCreate<int> handleCacheSize
+    let mutable mapCapacity = 16
+    let mutable mapKeys = Array.zeroCreate<int> mapCapacity
+    let mutable mapValues = Array.zeroCreate<int> mapCapacity
+    let mutable mapCount = 0
+    let mutable mapUsed = 0
+    let slotCacheSize = 1024
+    let slotCacheKeys = Array.zeroCreate<int> slotCacheSize
+    let slotCacheValues = Array.zeroCreate<int> slotCacheSize
     let visitMarks = ResizeArray<int>()
     let visitStack = ResizeArray<int>()
     let pendingDestroy = Stack<int>()
@@ -55,23 +61,137 @@ type AomHeap(maxObjects: int) =
         if maxObjects <= 0 then
             invalidArg "maxObjects" "must be positive"
 
+    let mapRehash (newCapacity: int) =
+        let oldKeys = mapKeys
+        let oldValues = mapValues
+        mapCapacity <- newCapacity
+        mapKeys <- Array.zeroCreate<int> newCapacity
+        mapValues <- Array.zeroCreate<int> newCapacity
+        let mask = newCapacity - 1
+
+        for position in 0 .. oldKeys.Length - 1 do
+            let key = oldKeys.[position]
+
+            if key > 0 then
+                let mutable index = key &&& mask
+
+                while mapKeys.[index] <> 0 do
+                    index <- (index + 1) &&& mask
+
+                mapKeys.[index] <- key
+                mapValues.[index] <- oldValues.[position]
+
+        mapUsed <- mapCount
+
+    let rec mapAdd (key: int) (value: int) =
+        let mask = mapCapacity - 1
+        let mutable index = key &&& mask
+        let mutable tombstone = -1
+        let mutable existing = false
+
+        while not existing && mapKeys.[index] <> 0 do
+            if mapKeys.[index] = key then
+                existing <- true
+            elif mapKeys.[index] = -1 && tombstone < 0 then
+                tombstone <- index
+
+            index <- (index + 1) &&& mask
+
+        if not existing then
+            if tombstone >= 0 then
+                mapKeys.[tombstone] <- key
+                mapValues.[tombstone] <- value
+                mapCount <- mapCount + 1
+            elif (mapUsed + 1) * 10 >= mapCapacity * 7 then
+                if (mapCount + 1) * 10 >= mapCapacity * 7 then
+                    mapRehash (mapCapacity * 2)
+                else
+                    mapRehash mapCapacity
+
+                mapAdd key value
+            else
+                mapKeys.[index] <- key
+                mapValues.[index] <- value
+                mapCount <- mapCount + 1
+                mapUsed <- mapUsed + 1
+
+    let mapFind (key: int) =
+        let mask = mapCapacity - 1
+        let mutable index = key &&& mask
+        let mutable result = -1
+        let mutable searching = true
+
+        while searching do
+            let currentKey = mapKeys.[index]
+
+            if currentKey = 0 then
+                searching <- false
+            elif currentKey = key then
+                result <- mapValues.[index]
+                searching <- false
+            else
+                index <- (index + 1) &&& mask
+
+        result
+
+    let mapRemove (key: int) =
+        let mask = mapCapacity - 1
+        let mutable index = key &&& mask
+        let mutable searching = true
+
+        while searching do
+            let currentKey = mapKeys.[index]
+
+            if currentKey = 0 then
+                searching <- false
+            elif currentKey = key then
+                mapKeys.[index] <- -1
+                mapValues.[index] <- 0
+                mapCount <- mapCount - 1
+                searching <- false
+            else
+                index <- (index + 1) &&& mask
+
+    let mapClear () =
+        mapCapacity <- 16
+        mapKeys <- Array.zeroCreate<int> mapCapacity
+        mapValues <- Array.zeroCreate<int> mapCapacity
+        mapCount <- 0
+        mapUsed <- 0
+
     let fail message = raise (TrapException("AOM: " + message))
+
+    let ensureFieldCapacity (slot: AomSlot) (required: int) =
+        if required > slot.Fields.Length then
+            let capacity = max 4 (max required (slot.Fields.Length * 2))
+            let resized = Array.zeroCreate<int> capacity
+            Array.Copy(slot.Fields, resized, slot.Fields.Length)
+            slot.Fields <- resized
+
+    let ensureWeakCapacity (slot: AomSlot) (required: int) =
+        if required > slot.WeakFields.Length then
+            let capacity = max 4 (max required (slot.WeakFields.Length * 2))
+            let resized = Array.zeroCreate<int> capacity
+            Array.Copy(slot.WeakFields, resized, slot.WeakFields.Length)
+            slot.WeakFields <- resized
 
     let slotIndex (handle: int) =
         if handle <= 0 then
             fail ("null or invalid handle " + string handle)
 
-        let cacheIndex = handle &&& (handleCacheSize - 1)
+        let cacheIndex = handle &&& (slotCacheSize - 1)
 
-        if handleCacheKeys.[cacheIndex] = handle then
-            handleCacheSlots.[cacheIndex]
+        if slotCacheKeys.[cacheIndex] = handle then
+            slotCacheValues.[cacheIndex]
         else
-            match handleToSlot.TryGetValue handle with
-            | true, index ->
-                handleCacheKeys.[cacheIndex] <- handle
-                handleCacheSlots.[cacheIndex] <- index
-                index
-            | _ -> fail ("invalid or destroyed handle " + string handle)
+            let index = mapFind handle
+
+            if index < 0 then
+                fail ("invalid or destroyed handle " + string handle)
+
+            slotCacheKeys.[cacheIndex] <- handle
+            slotCacheValues.[cacheIndex] <- index
+            index
 
     let valueIndex (value: int) =
         if value = 0 then
@@ -119,16 +239,15 @@ type AomHeap(maxObjects: int) =
 
                 if currentSlot.RefCount = 0 then
                     let currentHandle = currentSlot.Handle
-                    let childCount = currentSlot.Fields.Count
-                    handleToSlot.Remove currentHandle |> ignore
-                    let cacheIndex = currentHandle &&& (handleCacheSize - 1)
+                    let childCount = currentSlot.FieldCount
+                    mapRemove currentHandle
+                    let cacheIndex = currentHandle &&& (slotCacheSize - 1)
 
-                    if handleCacheKeys.[cacheIndex] = currentHandle then
-                        handleCacheKeys.[cacheIndex] <- 0
+                    if slotCacheKeys.[cacheIndex] = currentHandle then
+                        slotCacheKeys.[cacheIndex] <- 0
 
                     currentSlot.Kind <- -1
-                    currentSlot.Handle <- 0
-                    currentSlot.WeakFields.Clear()
+                    currentSlot.WeakCount <- 0
                     currentSlot.Bytes <- Array.empty
                     freeSlots.Push currentIndex
                     totalDestroyed <- totalDestroyed + 1
@@ -148,13 +267,15 @@ type AomHeap(maxObjects: int) =
                             if childSlot.RefCount = 0 then
                                 pendingDestroy.Push childIndex
 
-                    currentSlot.Fields.Clear()
+                    currentSlot.FieldCount <- 0
 
     let wouldCreateStrongCycle (ownerIndex: int) (valueSlotIndex: int) =
         if valueSlotIndex < 0 then
             false
         elif valueSlotIndex = ownerIndex then
             true
+        elif slots.[valueSlotIndex].FieldCount = 0 then
+            false
         else
             visitStamp <- visitStamp + 1
 
@@ -178,8 +299,9 @@ type AomHeap(maxObjects: int) =
                     found <- true
                 else
                     let fields = slots.[index].Fields
+                    let fieldCount = slots.[index].FieldCount
 
-                    for childPosition in 0 .. fields.Count - 1 do
+                    for childPosition in 0 .. fieldCount - 1 do
                         let encoded = fields.[childPosition]
 
                         if encoded <> 0 then
@@ -192,7 +314,7 @@ type AomHeap(maxObjects: int) =
             found
 
     let newSlot (kind: int) =
-        if handleToSlot.Count >= maxObjects then
+        if mapCount >= maxObjects then
             fail "heap object limit exceeded"
 
         let index, reused =
@@ -206,9 +328,6 @@ type AomHeap(maxObjects: int) =
                 let existing = slots.[index]
                 existing.Kind <- kind
                 existing.RefCount <- 1
-                existing.Bytes <- Array.empty
-                existing.Fields.Clear()
-                existing.WeakFields.Clear()
                 existing
             else
                 let created = AomSlot()
@@ -224,10 +343,10 @@ type AomHeap(maxObjects: int) =
         let handle = nextHandle
         nextHandle <- nextHandle + 1
         slot.Handle <- handle
-        handleToSlot.Add(handle, index)
-        let cacheIndex = handle &&& (handleCacheSize - 1)
-        handleCacheKeys.[cacheIndex] <- handle
-        handleCacheSlots.[cacheIndex] <- index
+        mapAdd handle index
+        let cacheIndex = handle &&& (slotCacheSize - 1)
+        slotCacheKeys.[cacheIndex] <- handle
+        slotCacheValues.[cacheIndex] <- index
         totalAllocated <- totalAllocated + 1
 
         if reused then
@@ -249,7 +368,7 @@ type AomHeap(maxObjects: int) =
             fail "string is not valid UTF-8"
 
         let handle = newSlot 2
-        let index = handleToSlot.[handle]
+        let index = slotIndex handle
         slots.[index].Bytes <- Array.copy bytes
         handle
 
@@ -270,10 +389,14 @@ type AomHeap(maxObjects: int) =
         if wouldCreateStrongCycle objectIndex targetIndex then
             fail "strong reference cycle; use set_weak_field"
 
-        while slot.Fields.Count <= index do
-            slot.Fields.Add 0
+        let previous = if index < slot.FieldCount then slot.Fields.[index] else 0
+        ensureFieldCapacity slot (index + 1)
 
-        let previous = slot.Fields.[index]
+        if index >= slot.FieldCount then
+            for gap in slot.FieldCount .. index - 1 do
+                slot.Fields.[gap] <- 0
+
+            slot.FieldCount <- index + 1
 
         if targetIndex >= 0 then
             retainIndex targetIndex
@@ -290,7 +413,7 @@ type AomHeap(maxObjects: int) =
         let objectIndex = slotOfKind objectHandle 0
         let slot = slots.[objectIndex]
 
-        if index >= slot.Fields.Count then
+        if index >= slot.FieldCount then
             0
         else
             let encoded = slot.Fields.[index]
@@ -313,8 +436,13 @@ type AomHeap(maxObjects: int) =
         let objectIndex = slotOfKind objectHandle 0
         let slot = slots.[objectIndex]
 
-        while slot.WeakFields.Count <= index do
-            slot.WeakFields.Add 0
+        ensureWeakCapacity slot (index + 1)
+
+        if index >= slot.WeakCount then
+            for gap in slot.WeakCount .. index - 1 do
+                slot.WeakFields.[gap] <- 0
+
+            slot.WeakCount <- index + 1
 
         slot.WeakFields.[index] <- value
 
@@ -325,17 +453,18 @@ type AomHeap(maxObjects: int) =
         let objectIndex = slotOfKind objectHandle 0
         let slot = slots.[objectIndex]
 
-        if index >= slot.WeakFields.Count then
+        if index >= slot.WeakCount then
             0
         else
             let value = slot.WeakFields.[index]
 
             if value <> 0 then
-                match handleToSlot.TryGetValue value with
-                | true, targetIndex ->
+                let targetIndex = mapFind value
+
+                if targetIndex >= 0 then
                     retainIndex targetIndex
                     value
-                | _ ->
+                else
                     slot.WeakFields.[index] <- 0
                     0
             else
@@ -346,16 +475,19 @@ type AomHeap(maxObjects: int) =
         let arrayIndex = slotOfKind arrayHandle 1
         let slot = slots.[arrayIndex]
 
-        if slot.Fields.Count >= maxArrayLength then
+        if slot.FieldCount >= maxArrayLength then
             fail "array length limit exceeded"
 
         if wouldCreateStrongCycle arrayIndex targetIndex then
             fail "strong reference cycle; use a weak object field"
 
+        ensureFieldCapacity slot (slot.FieldCount + 1)
+
         if targetIndex >= 0 then
             retainIndex targetIndex
 
-        slot.Fields.Add(if targetIndex >= 0 then targetIndex + 1 else 0)
+        slot.Fields.[slot.FieldCount] <- (if targetIndex >= 0 then targetIndex + 1 else 0)
+        slot.FieldCount <- slot.FieldCount + 1
 
     member _.ArrayGet(arrayHandle: int, index: int) : int =
         if index < 0 then
@@ -364,7 +496,7 @@ type AomHeap(maxObjects: int) =
         let arrayIndex = slotOfKind arrayHandle 1
         let slot = slots.[arrayIndex]
 
-        if index >= slot.Fields.Count then
+        if index >= slot.FieldCount then
             fail "array index out of range"
 
         let encoded = slot.Fields.[index]
@@ -384,7 +516,7 @@ type AomHeap(maxObjects: int) =
         let arrayIndex = slotOfKind arrayHandle 1
         let slot = slots.[arrayIndex]
 
-        if index >= slot.Fields.Count then
+        if index >= slot.FieldCount then
             fail "array index out of range"
 
         if wouldCreateStrongCycle arrayIndex targetIndex then
@@ -402,7 +534,7 @@ type AomHeap(maxObjects: int) =
 
     member _.ArrayLength(arrayHandle: int) : int =
         let arrayIndex = slotOfKind arrayHandle 1
-        slots.[arrayIndex].Fields.Count
+        slots.[arrayIndex].FieldCount
 
     member _.StringLength(stringHandle: int) : int =
         let index = slotOfKind stringHandle 2
@@ -430,17 +562,16 @@ type AomHeap(maxObjects: int) =
     member this.Stats =
         let mutable heapBytes = 0L
 
-        for KeyValue(_, index) in handleToSlot do
-            let slot = slots.[index]
+        for slot in slots do
+            if slot.Kind >= 0 then
+                heapBytes <-
+                    heapBytes
+                    + 32L
+                    + int64 slot.FieldCount * 4L
+                    + int64 slot.WeakCount * 4L
+                    + int64 slot.Bytes.Length
 
-            heapBytes <-
-                heapBytes
-                + 32L
-                + int64 slot.Fields.Count * 4L
-                + int64 slot.WeakFields.Count * 4L
-                + int64 slot.Bytes.Length
-
-        { LiveObjects = handleToSlot.Count
+        { LiveObjects = mapCount
           SlotsAllocated = slots.Count
           FreeSlots = freeSlots.Count
           SlotsReused = slotsReused
@@ -464,13 +595,24 @@ type AomHeap(maxObjects: int) =
     member internal _.EndCall(resultHandle: int) : int =
         try
             if resultHandle <> 0 then
-                retainHandle resultHandle |> ignore
+                let mutable transferred = false
+                let mutable position = tempHandles.Count - 1
 
-            resultHandle
-        finally
+                while position >= 0 && not transferred do
+                    if tempHandles.[position] = resultHandle then
+                        tempHandles.RemoveAt position
+                        transferred <- true
+
+                    position <- position - 1
+
+                if not transferred then
+                    retainHandle resultHandle |> ignore
+
             for handle in tempHandles do
                 releaseIndex (slotIndex handle)
 
+            resultHandle
+        finally
             tempHandles.Clear()
             callDepth <- callDepth - 1
 
@@ -479,7 +621,7 @@ type AomHeap(maxObjects: int) =
             rootSet.Clear()
 
         rootSets.Clear()
-        handleToSlot.Clear()
+        mapClear ()
         freeSlots.Clear()
         slots.Clear()
         tempHandles.Clear()
@@ -493,8 +635,8 @@ type AomHeap(maxObjects: int) =
         slotsReused <- 0
         callDepth <- 0
 
-        for index in 0 .. handleCacheSize - 1 do
-            handleCacheKeys.[index] <- 0
+        for index in 0 .. slotCacheSize - 1 do
+            slotCacheKeys.[index] <- 0
 
     member internal _.ValidateRootHandle(handle: int) = slotIndex handle |> ignore
 
@@ -546,17 +688,10 @@ module AomHost =
         handle
 
     let defineImports (linker: Linker) (heap: AomHeap) =
-        linker.DefineFunction(
-            "aom",
-            "new_object",
-            CallerFunc<int>(fun _ -> temporary heap (heap.CreateObject()))
-        )
-
-        linker.DefineFunction(
-            "aom",
-            "new_array",
-            CallerFunc<int>(fun _ -> temporary heap (heap.CreateArray()))
-        )
+        // Plain typed delegates avoid the extra Caller parameter on all AOM
+        // operations that do not need to read Wasm memory.
+        linker.DefineFunction("aom", "new_object", Func<int>(fun () -> temporary heap (heap.CreateObject())))
+        linker.DefineFunction("aom", "new_array", Func<int>(fun () -> temporary heap (heap.CreateArray())))
 
         linker.DefineFunction(
             "aom",
@@ -568,63 +703,61 @@ module AomHost =
         linker.DefineFunction(
             "aom",
             "set_field",
-            CallerAction<int, int, int>(fun _ objectHandle index value -> heap.SetField(objectHandle, index, value))
+            Action<int, int, int>(fun objectHandle index value -> heap.SetField(objectHandle, index, value))
         )
 
         linker.DefineFunction(
             "aom",
             "get_field",
-            CallerFunc<int, int, int>(fun _ objectHandle index -> temporary heap (heap.GetField(objectHandle, index)))
+            Func<int, int, int>(fun objectHandle index -> temporary heap (heap.GetField(objectHandle, index)))
         )
 
         linker.DefineFunction(
             "aom",
             "set_weak_field",
-            CallerAction<int, int, int>(fun _ objectHandle index value ->
-                heap.SetWeakField(objectHandle, index, value))
+            Action<int, int, int>(fun objectHandle index value -> heap.SetWeakField(objectHandle, index, value))
         )
 
         linker.DefineFunction(
             "aom",
             "get_weak_field",
-            CallerFunc<int, int, int>(fun _ objectHandle index ->
-                temporary heap (heap.GetWeakField(objectHandle, index)))
+            Func<int, int, int>(fun objectHandle index -> temporary heap (heap.GetWeakField(objectHandle, index)))
         )
 
         linker.DefineFunction(
             "aom",
             "array_push",
-            CallerAction<int, int>(fun _ arrayHandle value -> heap.ArrayPush(arrayHandle, value))
+            Action<int, int>(fun arrayHandle value -> heap.ArrayPush(arrayHandle, value))
         )
 
         linker.DefineFunction(
             "aom",
             "array_get",
-            CallerFunc<int, int, int>(fun _ arrayHandle index -> temporary heap (heap.ArrayGet(arrayHandle, index)))
+            Func<int, int, int>(fun arrayHandle index -> temporary heap (heap.ArrayGet(arrayHandle, index)))
         )
 
         linker.DefineFunction(
             "aom",
             "array_set",
-            CallerAction<int, int, int>(fun _ arrayHandle index value -> heap.ArraySet(arrayHandle, index, value))
+            Action<int, int, int>(fun arrayHandle index value -> heap.ArraySet(arrayHandle, index, value))
         )
 
         linker.DefineFunction(
             "aom",
             "array_length",
-            CallerFunc<int, int>(fun _ arrayHandle -> heap.ArrayLength arrayHandle)
+            Func<int, int>(fun arrayHandle -> heap.ArrayLength arrayHandle)
         )
 
         linker.DefineFunction(
             "aom",
             "string_length",
-            CallerFunc<int, int>(fun _ stringHandle -> heap.StringLength stringHandle)
+            Func<int, int>(fun stringHandle -> heap.StringLength stringHandle)
         )
 
         linker.DefineFunction(
             "aom",
             "string_byte",
-            CallerFunc<int, int, int>(fun _ stringHandle index -> heap.StringByte(stringHandle, index))
+            Func<int, int, int>(fun stringHandle index -> heap.StringByte(stringHandle, index))
         )
 
-        linker.DefineFunction("aom", "kind", CallerFunc<int, int>(fun _ handle -> heap.Kind handle))
+        linker.DefineFunction("aom", "kind", Func<int, int>(fun handle -> heap.Kind handle))

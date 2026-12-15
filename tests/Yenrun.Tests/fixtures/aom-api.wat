@@ -22,6 +22,24 @@
   (func (export "noop") (result i32)
     i32.const 0)
 
+  (func (export "ping5") (param $root i32) (result i32)
+    local.get $root
+    call $kind
+    drop
+    local.get $root
+    call $kind
+    drop
+    local.get $root
+    call $kind
+    drop
+    local.get $root
+    call $kind
+    drop
+    local.get $root
+    call $kind
+    drop
+    i32.const 0)
+
   (func (export "discard") (result i32)
     call $new_object
     drop

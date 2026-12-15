@@ -179,18 +179,24 @@ The hot path avoids the main allocations and repeated lookups:
 
 - Exports are invoked through cached typed Wasmtime delegates (`Func<int,...>` /
   `Action<...>`) instead of looking up a `Function` and building `ValueBox`
-  arrays on every call.
+  arrays on every call; the last function per arity is cached as well.
 - Strong references inside objects/arrays are stored as slot indices; handles
-  are resolved only at the ABI boundary. A small direct-mapped handle→slot cache
-  validates live handles; destruction invalidates its entries.
-- Strong-cycle checks reuse a stack and mark array; destruction uses a reusable
-  work stack. Neither operation allocates a new collection per field write.
-- Slot objects and their field arrays are retained and cleared on reuse rather
-  than reallocated for each object.
+  are resolved only at the ABI boundary. A custom open-addressing integer map
+  (with tombstone reuse) replaces `Dictionary<int,int>`, and a fixed-size
+  direct-mapped handle→slot cache handles repeated lookups. Destruction
+  invalidates cache entries.
+- Object fields and weak fields use retained `int[]` storage with explicit
+  counts instead of per-object `ResizeArray` instances; slots and their arrays
+  are cleared and reused rather than reallocated.
+- Strong-cycle checks reuse a stack and mark array, with a leaf fast path;
+  destruction uses a reusable work stack. Neither operation allocates a new
+  collection per field write.
+- A handle returned directly from an export transfers its temporary reference to
+  the host instead of doing an extra retain/release pair.
 - Temporary-handle tracking and call scopes are reused across invocations.
 
 For the 1,000,000-step AOM benchmark, the optimized implementation is roughly
-2.2× faster than the initial reference-counting implementation (~1.29 s → ~0.58 s
+3× faster than the initial reference-counting implementation (~1.29 s → ~0.44 s
 on the development machine), while retaining bounded memory and immediate
 destruction semantics.
 
@@ -203,8 +209,9 @@ dotnet run --project benchmarks/AomBenchmark/AomBenchmark.csproj -c Release -- l
 dotnet run --project benchmarks/AomBenchmark/AomBenchmark.csproj -c Release -- aom
 ```
 
-`alloc` and `noop` are optional diagnostic modes that measure one-handle
-allocation and bare export-invocation overhead.
+`alloc`, `noop`, and `ping` are optional diagnostic modes that measure
+one-handle allocation, bare export-invocation overhead, and five `kind` host
+imports with minimal heap work.
 
 The benchmark uses 1,000,000 iterations. `legacy` runs a Yenscript-compiled loop
 that allocates two linear-memory tables per iteration and never frees them until
@@ -218,16 +225,17 @@ numbers are machine-dependent; elapsed is a median of three runs):
 | Metric | Legacy `Runtime.run` | AOM `AomSession` |
 | --- | --- | --- |
 | Iterations | 1,000,000 | 1,000,000 |
-| Elapsed | ~104 ms | ~584 ms |
-| Peak working set | 95.7 MB | 43.3 MB |
-| Working set after | 32.7 MB | 43.3 MB |
+| Elapsed | ~104–113 ms | ~435 ms |
+| Peak working set | ~95 MB | ~43.4 MB |
+| Working set after | ~31.5 MB | ~43.4 MB |
 | AOM live objects / heap | n/a | 3 objects / 108 bytes |
 | Allocated handles / destroyed | n/a | 2,000,001 / 1,999,998 |
 | Reused slots | n/a | 1,999,996 (5 slots total) |
 
-For reference, the optimized diagnostic modes measure ~96 ms for 1,000,000
-bare (`noop`) export invocations and ~276 ms for 1,000,000
-`new_object`+release round trips.
+For reference, the optimized diagnostic modes measure ~97 ms for 1,000,000
+bare (`noop`) export invocations, ~212 ms for 1,000,000 `new_object`+release
+round trips, and ~294 ms for 1,000,000 five-import `kind` calls with minimal
+heap work.
 
 Interpretation: AOM deliberately trades throughput for deterministic memory use:
 each AOM operation crosses the Wasm host-import boundary, while the legacy loop
@@ -244,6 +252,7 @@ runtime or memory-manager comparison.
 - multiple root sets, shared references, and event/coroutine-style roots;
 - weak cycles, rejection of strong cycles, and dead weak targets;
 - nested objects, arrays, strings, invalid handles/kinds/bounds;
+- sparse fields, reused slots, and stale-value isolation;
 - long-running Wasm calls with bounded live objects/slots;
 - a Yenscript-compiled module using `examples/aom/aom.ysp` without compiler changes;
 - instance disposal and legacy runner compatibility.

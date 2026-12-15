@@ -1,3 +1,4 @@
+#nowarn "3261"
 #nowarn "3265"
 
 namespace Yenrun.Core
@@ -58,50 +59,90 @@ type AomSession(wasm: byte[], fuel: int64, maxMemoryMiB: int, maxObjects: int, s
     let fns1 = Dictionary<string, Func<int, int>>()
     let fns2 = Dictionary<string, Func<int, int, int>>()
     let fns3 = Dictionary<string, Func<int, int, int, int>>()
+    let mutable last0Name = ""
+    let mutable last0Fn: Func<int> = Unchecked.defaultof<_>
+    let mutable last1Name = ""
+    let mutable last1Fn: Func<int, int> = Unchecked.defaultof<_>
+    let mutable last2Name = ""
+    let mutable last2Fn: Func<int, int, int> = Unchecked.defaultof<_>
+    let mutable last3Name = ""
+    let mutable last3Fn: Func<int, int, int, int> = Unchecked.defaultof<_>
     let actions0 = Dictionary<string, Action>()
     let actions1 = Dictionary<string, Action<int>>()
     let actions2 = Dictionary<string, Action<int, int>>()
     let actions3 = Dictionary<string, Action<int, int, int>>()
 
     let get0 (name: string) =
-        match fns0.TryGetValue name with
-        | true, fn -> fn
-        | _ ->
-            match instance.GetFunction<int>(name) with
-            | null -> raise (ArgumentException("unknown export: " + name))
-            | fn ->
-                fns0.[name] <- fn
+        if obj.ReferenceEquals(name, last0Name) && not (isNull last0Fn) then
+            last0Fn
+        else
+            match fns0.TryGetValue name with
+            | true, fn ->
+                last0Name <- name
+                last0Fn <- fn
                 fn
+            | _ ->
+                match instance.GetFunction<int>(name) with
+                | null -> raise (ArgumentException("unknown export: " + name))
+                | fn ->
+                    fns0.[name] <- fn
+                    last0Name <- name
+                    last0Fn <- fn
+                    fn
 
     let get1 (name: string) =
-        match fns1.TryGetValue name with
-        | true, fn -> fn
-        | _ ->
-            match instance.GetFunction<int, int>(name) with
-            | null -> raise (ArgumentException("unknown export: " + name))
-            | fn ->
-                fns1.[name] <- fn
+        if obj.ReferenceEquals(name, last1Name) && not (isNull last1Fn) then
+            last1Fn
+        else
+            match fns1.TryGetValue name with
+            | true, fn ->
+                last1Name <- name
+                last1Fn <- fn
                 fn
+            | _ ->
+                match instance.GetFunction<int, int>(name) with
+                | null -> raise (ArgumentException("unknown export: " + name))
+                | fn ->
+                    fns1.[name] <- fn
+                    last1Name <- name
+                    last1Fn <- fn
+                    fn
 
     let get2 (name: string) =
-        match fns2.TryGetValue name with
-        | true, fn -> fn
-        | _ ->
-            match instance.GetFunction<int, int, int>(name) with
-            | null -> raise (ArgumentException("unknown export: " + name))
-            | fn ->
-                fns2.[name] <- fn
+        if obj.ReferenceEquals(name, last2Name) && not (isNull last2Fn) then
+            last2Fn
+        else
+            match fns2.TryGetValue name with
+            | true, fn ->
+                last2Name <- name
+                last2Fn <- fn
                 fn
+            | _ ->
+                match instance.GetFunction<int, int, int>(name) with
+                | null -> raise (ArgumentException("unknown export: " + name))
+                | fn ->
+                    fns2.[name] <- fn
+                    last2Name <- name
+                    last2Fn <- fn
+                    fn
 
     let get3 (name: string) =
-        match fns3.TryGetValue name with
-        | true, fn -> fn
-        | _ ->
-            match instance.GetFunction<int, int, int, int>(name) with
-            | null -> raise (ArgumentException("unknown export: " + name))
-            | fn ->
-                fns3.[name] <- fn
+        if obj.ReferenceEquals(name, last3Name) && not (isNull last3Fn) then
+            last3Fn
+        else
+            match fns3.TryGetValue name with
+            | true, fn ->
+                last3Name <- name
+                last3Fn <- fn
                 fn
+            | _ ->
+                match instance.GetFunction<int, int, int, int>(name) with
+                | null -> raise (ArgumentException("unknown export: " + name))
+                | fn ->
+                    fns3.[name] <- fn
+                    last3Name <- name
+                    last3Fn <- fn
+                    fn
 
     let getAction0 (name: string) =
         match actions0.TryGetValue name with
@@ -165,7 +206,7 @@ type AomSession(wasm: byte[], fuel: int64, maxMemoryMiB: int, maxObjects: int, s
         heap.EndCall(0) |> ignore
 
     member private _.InvokeCore(name: string, args: int[]) : int =
-        if isNull (box args) then
+        if obj.ReferenceEquals(args, null) then
             invalidArg "args" "must not be null"
 
         match args.Length with

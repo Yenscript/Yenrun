@@ -63,6 +63,29 @@ else if (mode == "noop")
         $"mode=noop iterations={Iterations} elapsedMs={stopwatch.Elapsed.TotalMilliseconds:F1} " +
         $"workingSetBefore={workingSetBefore} workingSetAfter={process.WorkingSet64} peakWorkingSet={process.PeakWorkingSet64}"));
 }
+else if (mode == "ping")
+{
+    using var session = new AomSession(
+        File.ReadAllBytes(Path.Combine(fixtureDirectory, "aom-api.wasm")),
+        10_000_000_000,
+        256,
+        10_000,
+        TextWriter.Null,
+        TextWriter.Null);
+    var root = session.InvokeHandle("new_object", []);
+    var stopwatch = Stopwatch.StartNew();
+
+    for (var i = 0; i < Iterations; i++)
+        session.Invoke("ping5", [root]);
+
+    stopwatch.Stop();
+    session.Heap.Release(root);
+    process.Refresh();
+    Console.WriteLine(string.Create(
+        CultureInfo.InvariantCulture,
+        $"mode=ping iterations={Iterations} elapsedMs={stopwatch.Elapsed.TotalMilliseconds:F1} " +
+        $"workingSetBefore={workingSetBefore} workingSetAfter={process.WorkingSet64} peakWorkingSet={process.PeakWorkingSet64}"));
+}
 else if (mode == "alloc")
 {
     using var session = new AomSession(
@@ -110,7 +133,7 @@ else if (mode == "legacy")
 }
 else
 {
-    Console.Error.WriteLine("usage: aom-benchmark [aom|legacy|alloc|noop]");
+    Console.Error.WriteLine("usage: aom-benchmark [aom|legacy|alloc|noop|ping]");
     return 2;
 }
 

@@ -231,6 +231,45 @@ public sealed class AomTests
     }
 
     [Fact]
+    public void SparseFieldsAndReusedSlotsDoNotExposeStaleValues()
+    {
+        var heap = new AomHeap(1_000);
+        var roots = heap.CreateRootSet();
+        var owner = heap.CreateObject();
+        var child = heap.CreateObject();
+        heap.SetField(owner, 3, child);
+        heap.SetWeakField(owner, 2, child);
+        heap.Release(child);
+        roots.Add(owner);
+
+        Assert.Equal(0, heap.GetField(owner, 0));
+        var strong = heap.GetField(owner, 3);
+        Assert.Equal(child, strong);
+        heap.Release(strong);
+        Assert.Equal(0, heap.GetWeakField(owner, 1));
+        var weak = heap.GetWeakField(owner, 2);
+        Assert.Equal(child, weak);
+        heap.Release(weak);
+
+        roots.Remove(owner);
+        Assert.Equal(0, heap.Stats.LiveObjects);
+
+        var fresh = heap.CreateObject();
+        Assert.Equal(0, heap.GetField(fresh, 0));
+        Assert.Equal(0, heap.GetWeakField(fresh, 0));
+        var freshChild = heap.CreateObject();
+        heap.SetField(fresh, 2, freshChild);
+        heap.Release(freshChild);
+        Assert.Equal(0, heap.GetField(fresh, 0));
+        Assert.Equal(0, heap.GetField(fresh, 1));
+        var got = heap.GetField(fresh, 2);
+        Assert.Equal(freshChild, got);
+        heap.Release(got);
+        heap.Release(fresh);
+        Assert.Equal(0, heap.Stats.LiveObjects);
+    }
+
+    [Fact]
     public void ModuleTemporaryHandlesAreDestroyedWhenTheCallReturns()
     {
         using var session = OpenSession("aom-api.wasm");
