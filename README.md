@@ -54,7 +54,16 @@ artifacts/publish/win-x64/yenrun.exe pack hello.wasm -o hello.exe
 On Linux/macOS use the matching runtime identifier (`linux-x64`, `osx-arm64`, ...)
 and a host without the `.exe` suffix. `pack` appends the wasm module to a copy of
 the current host; the packed program is standalone and does not need the `.wasm`
-file, the .NET runtime, or `yenrun` beside it.
+file, the .NET runtime, or `yenrun` beside it. `pack` prints its stages to stderr:
+
+```text
+[1/6] read wasm module
+[2/6] validate wasm module
+[3/6] resolve host executable
+[4/6] read host executable
+[5/6] append wasm payload
+[6/6] write packed executable
+```
 
 `pack` refuses to use a framework-dependent host (one that needs a side-by-side
 `.dll`); pass `--host <path-to-single-file-yenrun>` to pack from another build.

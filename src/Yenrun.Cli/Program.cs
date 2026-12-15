@@ -20,9 +20,9 @@ Usage:
 run   instantiate the module once, link env.console_print/warning/error,
       invoke _start and exit with 0 on success or 1 on a trap/error.
 pack  append the wasm module to a self-contained yenrun executable so the
-      result runs the module when executed. The packed host reads YENRUN_FUEL
-      and YENRUN_MAX_MEMORY_MIB from the environment, defaulting to
-      1000000 and 64.
+      result runs the module when executed. Stages are printed to stderr.
+      The packed host reads YENRUN_FUEL and YENRUN_MAX_MEMORY_MIB from the
+      environment, defaulting to 1000000 and 64.
 info  print whether a file carries an embedded module and its size.
 """;
 
@@ -117,6 +117,11 @@ info  print whether a file carries an embedded module and its size.
         return Execute(File.ReadAllBytes(file), fuel, maxMemory);
     }
 
+    private static void PackStage(int number, string name)
+    {
+        Console.Error.WriteLine($"[{number}/6] {name}");
+    }
+
     private static int PackModule(string[] args)
     {
         if (args.Length == 0)
@@ -141,15 +146,24 @@ info  print whether a file carries an embedded module and its size.
             }
         }
 
+        PackStage(1, "read wasm module");
         var wasm = File.ReadAllBytes(input);
 
+        PackStage(2, "validate wasm module");
         if (!Payload.isWasm(wasm))
             throw new ArgumentException("not a core WebAssembly module: " + input);
 
+        PackStage(3, "resolve host executable");
         var hostPath = ResolveHostExecutable(hostOverride);
+
+        PackStage(4, "read host executable");
         var hostBytes = File.ReadAllBytes(hostPath);
+
+        PackStage(5, "append wasm payload");
         var packed = Payload.append(hostBytes, wasm);
         var fullOutput = Path.GetFullPath(output ?? DefaultOutputPath(input));
+
+        PackStage(6, "write packed executable");
 
         if (string.Equals(fullOutput, hostPath, StringComparison.OrdinalIgnoreCase))
             throw new ArgumentException("output would overwrite the host executable; choose a different -o");
