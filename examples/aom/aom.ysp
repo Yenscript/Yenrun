@@ -6,6 +6,7 @@ native function newObject(): int @host "aom" "new_object";
 native function newChild(parent: int, index: int): int @host "aom" "new_child";
 native function newChildWithWeak(parent: int, index: int, weakTarget: int, weakIndex: int): int @host "aom" "new_child_with_weak";
 native function newLinkedChild(parent: int, parentField: int, childField: int, weakIndex: int): int @host "aom" "new_linked_child";
+native function newLinkedChildVoid(parent: int, parentField: int, childField: int, weakIndex: int): void @host "aom" "new_linked_child_void";
 native function batch(commands: table<int>): int @host "aom" "batch";
 native function newArray(): int @host "aom" "new_array";
 native function newString(value: string): int @host "aom" "new_string";

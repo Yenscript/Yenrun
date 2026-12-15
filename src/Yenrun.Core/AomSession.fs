@@ -344,6 +344,89 @@ type AomSession(wasm: byte[], fuel: int64, maxMemoryMiB: int, maxObjects: int, s
 
             heap.EndCall(result))
 
+    /// Prepares a typed callable for a void export. The delegate opens the same
+    /// call scope as InvokeVoid without per-call export lookup or argument-array
+    /// allocation.
+    member this.PrepareVoidExport0(name: string) : Action =
+        if disposed then
+            raise (ObjectDisposedException(nameof AomSession))
+
+        let action = getAction0 name
+
+        Action(fun () ->
+            if disposed then
+                raise (ObjectDisposedException(nameof AomSession))
+
+            heap.BeginCall()
+
+            try
+                action.Invoke()
+            with error ->
+                heap.EndCall(0) |> ignore
+                reraise ()
+
+            heap.EndCall(0) |> ignore)
+
+    member this.PrepareVoidExport1(name: string) : Action<int> =
+        if disposed then
+            raise (ObjectDisposedException(nameof AomSession))
+
+        let action = getAction1 name
+
+        Action<int>(fun argument ->
+            if disposed then
+                raise (ObjectDisposedException(nameof AomSession))
+
+            heap.BeginCall()
+
+            try
+                action.Invoke argument
+            with error ->
+                heap.EndCall(0) |> ignore
+                reraise ()
+
+            heap.EndCall(0) |> ignore)
+
+    member this.PrepareVoidExport2(name: string) : Action<int, int> =
+        if disposed then
+            raise (ObjectDisposedException(nameof AomSession))
+
+        let action = getAction2 name
+
+        Action<int, int>(fun first second ->
+            if disposed then
+                raise (ObjectDisposedException(nameof AomSession))
+
+            heap.BeginCall()
+
+            try
+                action.Invoke(first, second)
+            with error ->
+                heap.EndCall(0) |> ignore
+                reraise ()
+
+            heap.EndCall(0) |> ignore)
+
+    member this.PrepareVoidExport3(name: string) : Action<int, int, int> =
+        if disposed then
+            raise (ObjectDisposedException(nameof AomSession))
+
+        let action = getAction3 name
+
+        Action<int, int, int>(fun first second third ->
+            if disposed then
+                raise (ObjectDisposedException(nameof AomSession))
+
+            heap.BeginCall()
+
+            try
+                action.Invoke(first, second, third)
+            with error ->
+                heap.EndCall(0) |> ignore
+                reraise ()
+
+            heap.EndCall(0) |> ignore)
+
     member _.InvokeVoid(name: string, args: int[]) =
         if disposed then
             raise (ObjectDisposedException(nameof AomSession))

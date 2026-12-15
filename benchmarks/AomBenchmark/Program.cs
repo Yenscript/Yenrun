@@ -50,6 +50,65 @@ if (mode == "aom" || mode == "aom-two" || mode == "aom-old" || mode == "aom-batc
         $"heapBytes={stats.HeapBytes} workingSetBefore={workingSetBefore} " +
         $"workingSetAfter={process.WorkingSet64} peakWorkingSet={process.PeakWorkingSet64}"));
 }
+else if (mode == "aom-void")
+{
+    using var session = new AomSession(
+        File.ReadAllBytes(Path.Combine(fixtureDirectory, "aom-api.wasm")),
+        10_000_000_000,
+        256,
+        10_000,
+        TextWriter.Null,
+        TextWriter.Null);
+    var heap = session.Heap;
+    var roots = heap.CreateRootSet();
+    var root = session.InvokeHandle("new_object", []);
+    roots.Add(root);
+    var step = session.PrepareVoidExport1("step_linked_void");
+    var stopwatch = Stopwatch.StartNew();
+
+    for (var i = 0; i < Iterations; i++)
+        step(root);
+
+    stopwatch.Stop();
+    var stats = heap.Stats;
+    process.Refresh();
+    Console.WriteLine(string.Create(
+        CultureInfo.InvariantCulture,
+        $"mode=aom-void iterations={Iterations} elapsedMs={stopwatch.Elapsed.TotalMilliseconds:F1} " +
+        $"live={stats.LiveObjects} slots={stats.SlotsAllocated} free={stats.FreeSlots} " +
+        $"reused={stats.SlotsReused} allocated={stats.TotalAllocated} destroyed={stats.TotalDestroyed} " +
+        $"heapBytes={stats.HeapBytes} workingSetBefore={workingSetBefore} " +
+        $"workingSetAfter={process.WorkingSet64} peakWorkingSet={process.PeakWorkingSet64}"));
+}
+else if (mode == "aom-loop")
+{
+    using var session = new AomSession(
+        File.ReadAllBytes(Path.Combine(fixtureDirectory, "aom-api.wasm")),
+        10_000_000_000,
+        256,
+        10_000,
+        TextWriter.Null,
+        TextWriter.Null);
+    var heap = session.Heap;
+    var roots = heap.CreateRootSet();
+    var root = session.InvokeHandle("new_object", []);
+    roots.Add(root);
+    var run = session.PrepareVoidExport2("run_linked_many");
+    var stopwatch = Stopwatch.StartNew();
+
+    run(root, Iterations);
+
+    stopwatch.Stop();
+    var stats = heap.Stats;
+    process.Refresh();
+    Console.WriteLine(string.Create(
+        CultureInfo.InvariantCulture,
+        $"mode=aom-loop iterations={Iterations} elapsedMs={stopwatch.Elapsed.TotalMilliseconds:F1} " +
+        $"live={stats.LiveObjects} slots={stats.SlotsAllocated} free={stats.FreeSlots} " +
+        $"reused={stats.SlotsReused} allocated={stats.TotalAllocated} destroyed={stats.TotalDestroyed} " +
+        $"heapBytes={stats.HeapBytes} workingSetBefore={workingSetBefore} " +
+        $"workingSetAfter={process.WorkingSet64} peakWorkingSet={process.PeakWorkingSet64}"));
+}
 else if (mode == "batch-many" || mode == "kind4")
 {
     using var session = new AomSession(
@@ -185,7 +244,7 @@ else if (mode == "legacy")
 }
 else
 {
-    Console.Error.WriteLine("usage: aom-benchmark [aom|aom-two|aom-old|aom-batch|batch-many|kind4|legacy|alloc|noop|batch-noop|ping]");
+    Console.Error.WriteLine("usage: aom-benchmark [aom|aom-void|aom-loop|aom-two|aom-old|aom-batch|batch-many|kind4|legacy|alloc|noop|batch-noop|ping]");
     return 2;
 }
 

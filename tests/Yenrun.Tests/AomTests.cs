@@ -430,6 +430,37 @@ public sealed class AomTests
     }
 
     [Fact]
+    public void VoidLinkedChildAndInternalLoopDoNotAccumulateTemporaries()
+    {
+        using var session = OpenSession("aom-api.wasm");
+        var heap = session.Heap;
+        var roots = heap.CreateRootSet();
+        var root = session.InvokeHandle("new_object", []);
+        roots.Add(root);
+
+        var step = session.PrepareVoidExport1("step_linked_void");
+
+        for (var i = 0; i < 5_000; i++)
+            step(root);
+
+        var afterVoid = heap.Stats;
+        Assert.Equal(3, afterVoid.LiveObjects);
+        Assert.Equal(4, afterVoid.SlotsAllocated);
+        Assert.True(afterVoid.SlotsReused > 5_000);
+
+        var run = session.PrepareVoidExport2("run_linked_many");
+        run(root, 10_000);
+
+        var afterLoop = heap.Stats;
+        Assert.Equal(3, afterLoop.LiveObjects);
+        Assert.Equal(4, afterLoop.SlotsAllocated);
+        Assert.True(afterLoop.SlotsReused > 15_000);
+
+        roots.Remove(root);
+        Assert.Equal(0, heap.Stats.LiveObjects);
+    }
+
+    [Fact]
     public void WasmStepLoopRunsLongWithoutLeakingCycles()
     {
         using var session = OpenSession("aom-api.wasm");
@@ -524,6 +555,16 @@ public sealed class AomTests
             var result = session.InvokeHandle("linkedStep", [linkedRoot]);
             heap.Release(result);
         }
+
+        Assert.Equal(3, heap.Stats.LiveObjects);
+        roots.Clear();
+        Assert.Equal(0, heap.Stats.LiveObjects);
+
+        var voidRoot = session.InvokeHandle("makeCycle", []);
+        roots.Add(voidRoot);
+
+        for (var i = 0; i < 100; i++)
+            session.InvokeVoid("linkedStepVoid", [voidRoot]);
 
         Assert.Equal(3, heap.Stats.LiveObjects);
         roots.Clear();

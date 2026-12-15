@@ -3,6 +3,7 @@
   (import "aom" "new_child" (func $new_child (param i32 i32) (result i32)))
   (import "aom" "new_child_with_weak" (func $new_child_with_weak (param i32 i32 i32 i32) (result i32)))
   (import "aom" "new_linked_child" (func $new_linked_child (param i32 i32 i32 i32) (result i32)))
+  (import "aom" "new_linked_child_void" (func $new_linked_child_void (param i32 i32 i32 i32)))
   (import "aom" "batch" (func $batch (param i32) (result i32)))
   (import "aom" "new_array" (func $new_array (result i32)))
   (import "aom" "new_string" (func $new_string (param i32 i32) (result i32)))
@@ -373,4 +374,32 @@
     i32.const 0
     i32.const 0
     call $new_linked_child)
+
+  (func (export "step_linked_void") (param $root i32)
+    local.get $root
+    i32.const 0
+    i32.const 0
+    i32.const 0
+    call $new_linked_child_void)
+
+  (func (export "run_linked_many") (param $root i32) (param $count i32)
+    (local $i i32)
+    block
+      loop
+        local.get $i
+        local.get $count
+        i32.ge_s
+        br_if 1
+        local.get $root
+        i32.const 0
+        i32.const 0
+        i32.const 0
+        call $new_linked_child_void
+        local.get $i
+        i32.const 1
+        i32.add
+        local.set $i
+        br 0
+      end
+    end)
 )

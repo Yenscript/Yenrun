@@ -425,10 +425,14 @@ type AomHeap(maxObjects: int) =
         childHandle
 
     /// Creates parent -> first -> second strong chain and sets the second
-    /// object's weak field to first, returning first. All indices are validated
-    /// before mutation; the new objects have no outgoing strong cycle, so no
-    /// graph search is needed.
-    member _.CreateLinkedChild(parentHandle: int, parentField: int, childField: int, weakIndex: int) : int =
+    /// object's weak field to first. When keepReturnRef is true the first object
+    /// keeps its creation reference for the ABI caller; otherwise that reference
+    /// is transferred into the parent field. All indices are validated before
+    /// mutation; the new objects have no outgoing strong cycle, so no graph
+    /// search is needed.
+    member private _.CreateLinkedChildCore
+        (parentHandle: int, parentField: int, childField: int, weakIndex: int, keepReturnRef: bool)
+        : int =
         if parentField < 0 then
             fail "negative field index"
 
@@ -464,7 +468,7 @@ type AomHeap(maxObjects: int) =
 
             parentSlot.FieldCount <- parentField + 1
 
-        slots.[firstIndex].RefCount <- 2
+        slots.[firstIndex].RefCount <- (if keepReturnRef then 2 else 1)
         parentSlot.Fields.[parentField] <- firstIndex + 1
 
         if previous <> 0 then
@@ -497,6 +501,12 @@ type AomHeap(maxObjects: int) =
 
         secondSlot.WeakFields.[weakIndex] <- firstHandle
         firstHandle
+
+    member this.CreateLinkedChild(parentHandle: int, parentField: int, childField: int, weakIndex: int) : int =
+        this.CreateLinkedChildCore(parentHandle, parentField, childField, weakIndex, true)
+
+    member this.CreateLinkedChildVoid(parentHandle: int, parentField: int, childField: int, weakIndex: int) =
+        this.CreateLinkedChildCore(parentHandle, parentField, childField, weakIndex, false) |> ignore
 
     member _.SetField(objectHandle: int, index: int, value: int) =
         if index < 0 then
@@ -956,6 +966,9 @@ module AomHost =
 
                         heap.TrackTemporary handle
                         produced <- handle
+                    | 17 ->
+                        heap.CreateLinkedChildVoid(resolve rawA, resolve rawB, resolve rawC, resolve rawD)
+                        produced <- 0
                     | _ -> batchFail ("unknown batch opcode " + string opcode)
 
                     if resultSlot >= 0 then
@@ -999,6 +1012,13 @@ module AomHost =
             "new_linked_child",
             Func<int, int, int, int, int>(fun parent parentField childField weakIndex ->
                 newLinkedChild heap parent parentField childField weakIndex)
+        )
+
+        linker.DefineFunction(
+            "aom",
+            "new_linked_child_void",
+            Action<int, int, int, int>(fun parent parentField childField weakIndex ->
+                heap.CreateLinkedChildVoid(parent, parentField, childField, weakIndex))
         )
 
         linker.DefineFunction(

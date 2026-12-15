@@ -56,6 +56,7 @@ Imports are exported by the host in module `"aom"`:
 | `new_child` | `(parent, index) -> i32` | Create an empty object and store it as a strong field of `parent`; returns an owned handle. Safe without a cycle search because the new object has no outgoing edges |
 | `new_child_with_weak` | `(parent, index, weakTarget, weakIndex) -> i32` | Create an object, attach it to a strong field of `parent`, and set its weak field; returns an owned handle. All inputs are validated before mutation |
 | `new_linked_child` | `(parent, parentField, childField, weakIndex) -> i32` | Create parent → first → second strong chain, set second's weak field to first, and return first in one host call |
+| `new_linked_child_void` | `(parent, parentField, childField, weakIndex) -> ()` | Same creation/linking as `new_linked_child`, but no handle is returned and no temporary reference is created. This is the operation for long loops and void constructors |
 | `new_array` | `() -> i32` | New empty array/table; returns an owned handle |
 | `new_string` | `(ptr: i32, len: i32) -> i32` | Copy strict UTF-8 bytes from module memory (range-checked); returns an owned handle |
 | `batch` | `(commands: i32) -> i32` | Execute a command table (`table<int>`) in one host call; returns the number of executed commands |
@@ -119,6 +120,7 @@ Opcodes:
 | 14 | `new_child` | `a=parent, b=index` |
 | 15 | `new_child_with_weak` | `a=parent, b=index, c=weakTarget, d=weakIndex` |
 | 16 | `new_linked_child` | `a=parent, b=parentField, c=childField, d=weakIndex` |
+| 17 | `new_linked_child_void` | `a=parent, b=parentField, c=childField, d=weakIndex` |
 
 Handles produced by batch commands are temporary for the current exported call,
 exactly like handles returned by individual imports; store/root them before the
@@ -255,26 +257,28 @@ The hot path avoids the main allocations and repeated lookups:
 - Composite `new_child`/`AomHeap.CreateChild` creates and attaches a child in one
   host call, with no cycle search for the new empty object.
   `new_child_with_weak` also sets the child's weak field.
-  `new_linked_child` creates a parent → first → second chain with a weak
+  `new_linked_child` creates a parent -> first -> second chain with a weak
   back-reference in a single import, eliminating the two-import hot path. It
   releases the old parent graph before creating the second object and transfers
   the internal objects' creation references directly into strong fields, keeping
   the slot peak at four.
+- `new_linked_child_void` creates the same graph without returning a handle or
+  registering a temporary reference. A Wasm loop can therefore replace the graph
+  many times in one exported call without accumulating temporaries.
 - `batch` executes many AOM operations from a Yenscript `table<int>` in one host
   call, with optional result forwarding between commands.
 - The host captures the module's `Memory` after instantiation, so `batch` and
   `new_string` do not need the extra `Caller` parameter on their callbacks.
-- Prepared handle-export delegates avoid per-call name lookup, argument-array
-  allocation, and intermediate closure allocation. The benchmark hot loop calls
-  the prepared delegate and releases the returned handle.
+- Prepared handle-export and void-export delegates avoid per-call name lookup,
+  argument-array allocation, and intermediate closure allocation.
 - A handle returned directly from an export transfers its temporary reference to
   the host instead of doing an extra retain/release pair.
 - Temporary-handle tracking and call scopes are reused across invocations.
 
-For the 1,000,000-step AOM benchmark, the composite implementation is roughly
-4× faster than the initial reference-counting implementation (~1.29 s → ~0.33 s
-on the development machine under current load), while retaining bounded memory
-and immediate destruction semantics.
+For the 1,000,000-step AOM benchmark, the internal-loop path is roughly 8x faster
+than the initial reference-counting implementation (~1.53 s -> ~0.18 s in the
+stage harness on the development machine), while retaining bounded memory and
+immediate destruction semantics.
 
 ## Benchmark against the current Yenrun path
 
@@ -283,16 +287,20 @@ Run:
 ```sh
 dotnet run --project benchmarks/AomBenchmark/AomBenchmark.csproj -c Release -- legacy
 dotnet run --project benchmarks/AomBenchmark/AomBenchmark.csproj -c Release -- aom
+dotnet run --project benchmarks/AomBenchmark/AomBenchmark.csproj -c Release -- aom-void
+dotnet run --project benchmarks/AomBenchmark/AomBenchmark.csproj -c Release -- aom-loop
 dotnet run --project benchmarks/AomBenchmark/AomBenchmark.csproj -c Release -- aom-two
 dotnet run --project benchmarks/AomBenchmark/AomBenchmark.csproj -c Release -- aom-batch
 ```
 
-`aom-batch` uses the batched `table<int>` ABI; `aom-two` uses the previous
-two-import `new_child` + `new_child_with_weak` path; `aom-old` uses the original
-five-import sequence. `aom-batch` is slower than the one-import composite for the
-two-operation step because of fixed table-read overhead. `batch-many` and
-`kind4` compare one four-command batch against four imports. `batch-noop`
-measures empty-batch overhead; `alloc`, `noop`, and `ping` are other diagnostics.
+`aom-loop` runs the whole 1,000,000-iteration loop inside one Wasm call using
+`new_linked_child_void`; `aom-void` keeps the host loop but uses the void
+operation and a prepared void export; `aom` uses the handle-returning
+`new_linked_child`. `aom-batch` uses the batched `table<int>` ABI; `aom-two` uses
+the previous two-import `new_child` + `new_child_with_weak` path; `aom-old` uses
+the original five-import sequence. `batch-many` and `kind4` compare one
+four-command batch against four imports. `batch-noop` measures empty-batch
+overhead; `alloc`, `noop`, and `ping` are other diagnostics.
 
 The benchmark uses 1,000,000 iterations. `legacy` runs a Yenscript-compiled loop
 that allocates two linear-memory tables per iteration and never frees them until
@@ -303,19 +311,19 @@ handle, and reuses AOM storage.
 Measured on the development machine (Windows x64, .NET 10, Wasmtime 50.0.1; the
 numbers are machine-dependent and vary with host load):
 
-| Metric | Legacy `Runtime.run` | AOM `AomSession` (prepared export, 1 import) |
+| Metric | Legacy `Runtime.run` | AOM `AomSession` (internal loop, void create) |
 | --- | --- | --- |
 | Iterations | 1,000,000 | 1,000,000 |
-| Elapsed | ~140 ms | ~225 ms |
-| Peak working set | ~96 MB | ~44 MB |
+| Elapsed | ~108 ms | ~179 ms |
+| Peak working set | ~96 MB | ~39 MB |
 | AOM live objects / heap | n/a | 3 objects / 108 bytes |
 | Allocated handles / destroyed | n/a | 2,000,001 / 1,999,998 |
 | Reused slots | n/a | 1,999,997 (4 slots total) |
 
-The previous two-import `new_child` + `new_child_with_weak` path (`aom-two`)
-measures ~272 ms in the same run, and the original five-import path (`aom-old`)
-~337 ms. The one-import `new_linked_child` path removes both the second host
-transition and the extra slot peak.
+Host-driven paths in the same run: `aom-void` ~216 ms, `aom` (handle-returning
+`new_linked_child`) ~235 ms, previous two-import `aom-two` ~272 ms, original
+five-import `aom-old` ~337 ms. Moving the loop inside Wasm with the void
+operation avoids one million export calls and all result-handle round trips.
 
 Interpretation: AOM deliberately trades throughput for deterministic memory use:
 each AOM operation crosses the Wasm host-import boundary, while the legacy loop
@@ -371,6 +379,8 @@ fixed table-read overhead; a four-command batch is roughly equal to four imports
 - composite `new_child` creation in the AOM ABI;
 - `new_child_with_weak` weak back-references and prepared handle exports;
 - `new_linked_child` two-level chain/back-reference creation in one import;
+- `new_linked_child_void`, prepared void exports, and an internal Wasm loop with
+  bounded live objects/slots;
 - batched ABI commands, result forwarding, strings, and Yenscript `table<int>`
   command buffers;
 - long-running Wasm calls with bounded live objects/slots;
