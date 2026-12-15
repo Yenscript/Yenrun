@@ -273,7 +273,14 @@ The hot path avoids the main allocations and repeated lookups:
   alias reused slots. `LiveObjects` is tracked independently from the handle
   table.
 - `batch` executes many AOM operations from a Yenscript `table<int>` in one host
-  call, with optional result forwarding between commands.
+  call, with optional result forwarding between commands. A module-side loop can
+  reuse a 64-command table so one host import performs 64 linked-child
+  replacements; the batch-loop benchmark uses this path.
+- `CreateLinkedChildCore` has a zero-index fast path for the common
+  `0/0/0` field layout, avoiding the general grow/validation paths.
+- Allocation statistics are derived in `Stats` (`TotalAllocated` from live and
+  destroyed counts, `SlotsReused` from total and slot counts) rather than
+  incremented on every object allocation.
 - The host captures the module's `Memory` after instantiation, so `batch` and
   `new_string` do not need the extra `Caller` parameter on their callbacks.
 - Prepared handle-export and void-export delegates avoid per-call name lookup,
@@ -282,8 +289,8 @@ The hot path avoids the main allocations and repeated lookups:
   the host instead of doing an extra retain/release pair.
 - Temporary-handle tracking and call scopes are reused across invocations.
 
-For the 1,000,000-step AOM benchmark, the internal-loop path is roughly 9x faster
-than the initial reference-counting implementation (~1.53 s -> ~0.17 s in the
+For the 1,000,000-step AOM benchmark, the internal-loop path is roughly 10x faster
+than the initial reference-counting implementation (~1.53 s -> ~0.16 s in the
 stage harness on the development machine), while retaining bounded memory and
 immediate destruction semantics.
 
@@ -296,6 +303,9 @@ dotnet run --project benchmarks/AomBenchmark/AomBenchmark.csproj -c Release -- l
 dotnet run --project benchmarks/AomBenchmark/AomBenchmark.csproj -c Release -- aom
 dotnet run --project benchmarks/AomBenchmark/AomBenchmark.csproj -c Release -- aom-void
 dotnet run --project benchmarks/AomBenchmark/AomBenchmark.csproj -c Release -- aom-loop
+dotnet run --project benchmarks/AomBenchmark/AomBenchmark.csproj -c Release -- aom-batch-loop8
+dotnet run --project benchmarks/AomBenchmark/AomBenchmark.csproj -c Release -- aom-batch-loop16
+dotnet run --project benchmarks/AomBenchmark/AomBenchmark.csproj -c Release -- aom-batch-loop64
 dotnet run --project benchmarks/AomBenchmark/AomBenchmark.csproj -c Release -- aom-two
 dotnet run --project benchmarks/AomBenchmark/AomBenchmark.csproj -c Release -- aom-batch
 ```
@@ -303,11 +313,14 @@ dotnet run --project benchmarks/AomBenchmark/AomBenchmark.csproj -c Release -- a
 `aom-loop` runs the whole 1,000,000-iteration loop inside one Wasm call using
 `new_linked_child_void`; `aom-void` keeps the host loop but uses the void
 operation and a prepared void export; `aom` uses the handle-returning
-`new_linked_child`. `aom-batch` uses the batched `table<int>` ABI; `aom-two` uses
-the previous two-import `new_child` + `new_child_with_weak` path; `aom-old` uses
-the original five-import sequence. `batch-many` and `kind4` compare one
-four-command batch against four imports. `batch-noop` measures empty-batch
-overhead; `alloc`, `noop`, and `ping` are other diagnostics.
+`new_linked_child`. `aom-batch-loop8/16/64` builds a reusable table of that many
+opcode-17 commands and calls `batch` in a Wasm loop, performing multiple graph
+replacements per host import. `aom-batch` uses the batched `table<int>` ABI for a
+single two-operation step; `aom-two` uses the previous two-import `new_child` +
+`new_child_with_weak` path; `aom-old` uses the original five-import sequence.
+`batch-many` and `kind4` compare one four-command batch against four imports.
+`batch-noop` measures empty-batch overhead; `alloc`, `noop`, and `ping` are other
+diagnostics.
 
 The benchmark uses 1,000,000 iterations. `legacy` runs a Yenscript-compiled loop
 that allocates two linear-memory tables per iteration and never frees them until
@@ -318,19 +331,22 @@ handle, and reuses AOM storage.
 Measured on the development machine (Windows x64, .NET 10, Wasmtime 50.0.1; the
 numbers are machine-dependent and vary with host load):
 
-| Metric | Legacy `Runtime.run` | AOM `AomSession` (internal loop, void create) |
+| Metric | Legacy `Runtime.run` | AOM `AomSession` (batch loop, 64 commands) |
 | --- | --- | --- |
 | Iterations | 1,000,000 | 1,000,000 |
-| Elapsed | ~108 ms | ~165 ms |
-| Peak working set | ~96 MB | ~36 MB |
+| Elapsed | ~108 ms | ~156 ms |
+| Peak working set | ~96 MB | ~32 MB |
 | AOM live objects / heap | n/a | 3 objects / 112 bytes |
-| Allocated handles / destroyed | n/a | 2,000,001 / 1,999,998 |
+| Objects allocated / destroyed | n/a | 2,000,001 / 1,999,998 |
 | Reused slots | n/a | 1,999,997 (4 slots total) |
 
-Host-driven paths in the same run: `aom-void` ~200 ms, `aom` (handle-returning
-`new_linked_child`) ~220 ms, previous two-import `aom-two` ~272 ms, original
-five-import `aom-old` ~337 ms. Moving the loop inside Wasm with the void
-operation avoids one million export calls and all result-handle round trips.
+In the same run, the single Wasm-internal loop `aom-loop` is ~160 ms; batches of
+8 and 16 are close to it because of fixed batch-table overhead, while 64 commands
+give the best amortization. Host-driven paths: `aom-void` ~200 ms, `aom`
+(handle-returning `new_linked_child`) ~220 ms, previous two-import `aom-two`
+~272 ms, original five-import `aom-old` ~337 ms. Moving the loop inside Wasm with
+the void operation avoids one million export calls and all result-handle round
+trips; batching additionally amortizes the remaining host imports.
 
 Interpretation: AOM deliberately trades throughput for deterministic memory use:
 each AOM operation crosses the Wasm host-import boundary, while the legacy loop
@@ -390,6 +406,8 @@ fixed table-read overhead; a four-command batch is roughly equal to four imports
   bounded live objects/slots;
 - weak-field generation checks against reused slots and lazy handles for
   unexposed internal objects;
+- batched loop with reused 64-command command tables, zero-index creation fast
+  path, and derived allocation statistics;
 - batched ABI commands, result forwarding, strings, and Yenscript `table<int>`
   command buffers;
 - long-running Wasm calls with bounded live objects/slots;

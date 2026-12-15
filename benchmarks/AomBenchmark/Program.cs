@@ -109,6 +109,41 @@ else if (mode == "aom-loop")
         $"heapBytes={stats.HeapBytes} workingSetBefore={workingSetBefore} " +
         $"workingSetAfter={process.WorkingSet64} peakWorkingSet={process.PeakWorkingSet64}"));
 }
+else if (mode == "aom-batch-loop8" || mode == "aom-batch-loop16" || mode == "aom-batch-loop64")
+{
+    var batchSize = mode switch
+    {
+        "aom-batch-loop8" => 8,
+        "aom-batch-loop16" => 16,
+        _ => 64,
+    };
+    using var session = new AomSession(
+        File.ReadAllBytes(Path.Combine(fixtureDirectory, "aom-api.wasm")),
+        10_000_000_000,
+        256,
+        10_000,
+        TextWriter.Null,
+        TextWriter.Null);
+    var heap = session.Heap;
+    var roots = heap.CreateRootSet();
+    var root = session.InvokeHandle("new_object", []);
+    roots.Add(root);
+    var run = session.PrepareVoidExport3("run_linked_batch");
+    var stopwatch = Stopwatch.StartNew();
+
+    run(root, Iterations, batchSize);
+
+    stopwatch.Stop();
+    var stats = heap.Stats;
+    process.Refresh();
+    Console.WriteLine(string.Create(
+        CultureInfo.InvariantCulture,
+        $"mode={mode} batchSize={batchSize} iterations={Iterations} elapsedMs={stopwatch.Elapsed.TotalMilliseconds:F1} " +
+        $"live={stats.LiveObjects} slots={stats.SlotsAllocated} free={stats.FreeSlots} " +
+        $"reused={stats.SlotsReused} allocated={stats.TotalAllocated} destroyed={stats.TotalDestroyed} " +
+        $"heapBytes={stats.HeapBytes} workingSetBefore={workingSetBefore} " +
+        $"workingSetAfter={process.WorkingSet64} peakWorkingSet={process.PeakWorkingSet64}"));
+}
 else if (mode == "batch-many" || mode == "kind4")
 {
     using var session = new AomSession(
@@ -244,7 +279,7 @@ else if (mode == "legacy")
 }
 else
 {
-    Console.Error.WriteLine("usage: aom-benchmark [aom|aom-void|aom-loop|aom-two|aom-old|aom-batch|batch-many|kind4|legacy|alloc|noop|batch-noop|ping]");
+    Console.Error.WriteLine("usage: aom-benchmark [aom|aom-void|aom-loop|aom-batch-loop8|aom-batch-loop16|aom-batch-loop64|aom-two|aom-old|aom-batch|batch-many|kind4|legacy|alloc|noop|batch-noop|ping]");
     return 2;
 }
 

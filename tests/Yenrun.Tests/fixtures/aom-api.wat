@@ -402,4 +402,90 @@
         br 0
       end
     end)
+
+  (func (export "run_linked_batch") (param $root i32) (param $count i32) (param $batchSize i32)
+    (local $i i32)
+    (local $base i32)
+    (local $remaining i32)
+    ;; Table at 4096 bytes: [elementCount, stride=4, commandCount, commands...].
+    i32.const 4096
+    local.get $batchSize
+    i32.const 6
+    i32.mul
+    i32.const 1
+    i32.add
+    i32.store
+    i32.const 4100
+    i32.const 4
+    i32.store
+    i32.const 4104
+    local.get $batchSize
+    i32.store
+    block
+      loop
+        local.get $i
+        local.get $batchSize
+        i32.ge_s
+        br_if 1
+        local.get $i
+        i32.const 24
+        i32.mul
+        i32.const 4108
+        i32.add
+        local.set $base
+        local.get $base
+        i32.const 17
+        i32.store
+        local.get $base
+        i32.const 4
+        i32.add
+        local.get $root
+        i32.store
+        local.get $base
+        i32.const 8
+        i32.add
+        i32.const 0
+        i32.store
+        local.get $base
+        i32.const 12
+        i32.add
+        i32.const 0
+        i32.store
+        local.get $base
+        i32.const 16
+        i32.add
+        i32.const 0
+        i32.store
+        local.get $base
+        i32.const 20
+        i32.add
+        i32.const -1
+        i32.store
+        local.get $i
+        i32.const 1
+        i32.add
+        local.set $i
+        br 0
+      end
+    end
+    local.get $count
+    local.get $batchSize
+    i32.div_s
+    local.set $remaining
+    block
+      loop
+        local.get $remaining
+        i32.const 0
+        i32.le_s
+        br_if 1
+        i32.const 4096
+        call $batch
+        drop
+        local.get $remaining
+        i32.const 1
+        i32.sub
+        local.set $remaining
+        br 0
+      end
+    end)
 )

@@ -54,9 +54,7 @@ type AomHeap(maxObjects: int) =
     let visitMarks = ResizeArray<int>()
     let visitStack = ResizeArray<int>()
     let pendingDestroy = Stack<int>()
-    let mutable totalAllocated = 0
     let mutable totalDestroyed = 0
-    let mutable slotsReused = 0
     let mutable callDepth = 0
     let mutable visitStamp = 0
 
@@ -343,10 +341,6 @@ type AomHeap(maxObjects: int) =
                 created
 
         liveCount <- liveCount + 1
-        totalAllocated <- totalAllocated + 1
-
-        if reused then
-            slotsReused <- slotsReused + 1
 
         if assignHandle then
             if nextHandle = Int32.MaxValue then
@@ -504,59 +498,93 @@ type AomHeap(maxObjects: int) =
         if weakIndex >= maxFieldsPerObject then
             fail "weak field index too large"
 
-        let parentSlotIndex = slotOfKind parentHandle 0
-        let parentSlot = slots.[parentSlotIndex]
-        let previous = if parentField < parentSlot.FieldCount then parentSlot.Fields.[parentField] else 0
-        let firstIndex, firstHandle =
-            if keepReturnRef then
-                let handle = newSlot 0
-                slotIndex handle, handle
+        if parentField = 0 && childField = 0 && weakIndex = 0 then
+            let parentSlotIndex = slotOfKind parentHandle 0
+            let parentSlot = slots.[parentSlotIndex]
+            let firstIndex, firstHandle =
+                if keepReturnRef then
+                    let handle = newSlot 0
+                    slotIndex handle, handle
+                else
+                    newSlotInternal 0, 0
+
+            if parentSlot.FieldCount > 0 then
+                let previous = parentSlot.Fields.[0]
+                slots.[firstIndex].RefCount <- (if keepReturnRef then 2 else 1)
+                parentSlot.Fields.[0] <- firstIndex + 1
+
+                if previous <> 0 then
+                    releaseIndex (previous - 1)
             else
-                newSlotInternal 0, 0
+                ensureFieldCapacity parentSlot 1
+                slots.[firstIndex].RefCount <- (if keepReturnRef then 2 else 1)
+                parentSlot.Fields.[0] <- firstIndex + 1
+                parentSlot.FieldCount <- 1
 
-        // The returned first handle keeps the creation reference; the parent
-        // field adds the second reference. Release the old parent graph now so
-        // its slots are available before creating the second object.
-        ensureFieldCapacity parentSlot (parentField + 1)
+            let secondIndex = newSlotInternal 0
+            let firstSlot = slots.[firstIndex]
+            let secondSlot = slots.[secondIndex]
+            ensureFieldCapacity firstSlot 1
+            firstSlot.Fields.[0] <- secondIndex + 1
+            firstSlot.FieldCount <- 1
+            ensureWeakCapacity secondSlot 1
+            secondSlot.WeakFields.[0] <- encodeWeak firstIndex firstSlot.Generation
+            secondSlot.WeakCount <- 1
+            firstHandle
+        else
+            let parentSlotIndex = slotOfKind parentHandle 0
+            let parentSlot = slots.[parentSlotIndex]
+            let previous = if parentField < parentSlot.FieldCount then parentSlot.Fields.[parentField] else 0
+            let firstIndex, firstHandle =
+                if keepReturnRef then
+                    let handle = newSlot 0
+                    slotIndex handle, handle
+                else
+                    newSlotInternal 0, 0
 
-        if parentField >= parentSlot.FieldCount then
-            for gap in parentSlot.FieldCount .. parentField - 1 do
-                parentSlot.Fields.[gap] <- 0
+            // The returned first handle keeps the creation reference; the parent
+            // field adds the second reference. Release the old parent graph now so
+            // its slots are available before creating the second object.
+            ensureFieldCapacity parentSlot (parentField + 1)
 
-            parentSlot.FieldCount <- parentField + 1
+            if parentField >= parentSlot.FieldCount then
+                for gap in parentSlot.FieldCount .. parentField - 1 do
+                    parentSlot.Fields.[gap] <- 0
 
-        slots.[firstIndex].RefCount <- (if keepReturnRef then 2 else 1)
-        parentSlot.Fields.[parentField] <- firstIndex + 1
+                parentSlot.FieldCount <- parentField + 1
 
-        if previous <> 0 then
-            releaseIndex (previous - 1)
+            slots.[firstIndex].RefCount <- (if keepReturnRef then 2 else 1)
+            parentSlot.Fields.[parentField] <- firstIndex + 1
 
-        let secondIndex = newSlotInternal 0
-        let firstSlot = slots.[firstIndex]
-        let secondSlot = slots.[secondIndex]
+            if previous <> 0 then
+                releaseIndex (previous - 1)
 
-        // Transfer the second object's creation reference into first's field;
-        // no retain/release pair is needed. The weak edge does not retain.
-        ensureFieldCapacity firstSlot (childField + 1)
+            let secondIndex = newSlotInternal 0
+            let firstSlot = slots.[firstIndex]
+            let secondSlot = slots.[secondIndex]
 
-        if childField >= firstSlot.FieldCount then
-            for gap in firstSlot.FieldCount .. childField - 1 do
-                firstSlot.Fields.[gap] <- 0
+            // Transfer the second object's creation reference into first's field;
+            // no retain/release pair is needed. The weak edge does not retain.
+            ensureFieldCapacity firstSlot (childField + 1)
 
-            firstSlot.FieldCount <- childField + 1
+            if childField >= firstSlot.FieldCount then
+                for gap in firstSlot.FieldCount .. childField - 1 do
+                    firstSlot.Fields.[gap] <- 0
 
-        firstSlot.Fields.[childField] <- secondIndex + 1
+                firstSlot.FieldCount <- childField + 1
 
-        ensureWeakCapacity secondSlot (weakIndex + 1)
+            firstSlot.Fields.[childField] <- secondIndex + 1
 
-        if weakIndex >= secondSlot.WeakCount then
-            for gap in secondSlot.WeakCount .. weakIndex - 1 do
-                secondSlot.WeakFields.[gap] <- 0L
+            ensureWeakCapacity secondSlot (weakIndex + 1)
 
-            secondSlot.WeakCount <- weakIndex + 1
+            if weakIndex >= secondSlot.WeakCount then
+                for gap in secondSlot.WeakCount .. weakIndex - 1 do
+                    secondSlot.WeakFields.[gap] <- 0L
 
-        secondSlot.WeakFields.[weakIndex] <- encodeWeak firstIndex firstSlot.Generation
-        firstHandle
+                secondSlot.WeakCount <- weakIndex + 1
+
+            secondSlot.WeakFields.[weakIndex] <- encodeWeak firstIndex firstSlot.Generation
+            firstHandle
 
     member this.CreateLinkedChild(parentHandle: int, parentField: int, childField: int, weakIndex: int) : int =
         this.CreateLinkedChildCore(parentHandle, parentField, childField, weakIndex, true)
@@ -770,10 +798,12 @@ type AomHeap(maxObjects: int) =
                     + int64 slot.WeakCount * 8L
                     + int64 slot.Bytes.Length
 
+        let totalAllocated = totalDestroyed + liveCount
+
         { LiveObjects = liveCount
           SlotsAllocated = slots.Count
           FreeSlots = freeSlots.Count
-          SlotsReused = slotsReused
+          SlotsReused = totalAllocated - slots.Count
           TotalAllocated = totalAllocated
           TotalDestroyed = totalDestroyed
           HeapBytes = heapBytes }
@@ -830,9 +860,7 @@ type AomHeap(maxObjects: int) =
         pendingDestroy.Clear()
         visitStamp <- 0
         nextHandle <- 1
-        totalAllocated <- 0
         totalDestroyed <- 0
-        slotsReused <- 0
         callDepth <- 0
 
         for index in 0 .. slotCacheSize - 1 do
