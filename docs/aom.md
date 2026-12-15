@@ -265,10 +265,13 @@ The hot path avoids the main allocations and repeated lookups:
 - `new_linked_child_void` creates the same graph without returning a handle or
   registering a temporary reference. A Wasm loop can therefore replace the graph
   many times in one exported call without accumulating temporaries.
-- The internal second object of a linked child is created handleless; a handle is
-  assigned lazily only if it is actually exposed through `get_field`/`array_get`.
-  Unexposed objects skip handle-table add/remove and cache work; `LiveObjects` is
-  tracked independently from the handle table.
+- The internal first object of `new_linked_child_void` and the internal second
+  object of every linked child are created handleless; a handle is assigned
+  lazily only if the object is exposed through `get_field`/`array_get` or a
+  weak-field read. Weak fields store `(slot, generation)` instead of a handle,
+  so unexposed objects skip handle-table work and stale weak references cannot
+  alias reused slots. `LiveObjects` is tracked independently from the handle
+  table.
 - `batch` executes many AOM operations from a Yenscript `table<int>` in one host
   call, with optional result forwarding between commands.
 - The host captures the module's `Memory` after instantiation, so `batch` and
@@ -279,8 +282,8 @@ The hot path avoids the main allocations and repeated lookups:
   the host instead of doing an extra retain/release pair.
 - Temporary-handle tracking and call scopes are reused across invocations.
 
-For the 1,000,000-step AOM benchmark, the internal-loop path is roughly 8x faster
-than the initial reference-counting implementation (~1.53 s -> ~0.18 s in the
+For the 1,000,000-step AOM benchmark, the internal-loop path is roughly 9x faster
+than the initial reference-counting implementation (~1.53 s -> ~0.17 s in the
 stage harness on the development machine), while retaining bounded memory and
 immediate destruction semantics.
 
@@ -318,21 +321,21 @@ numbers are machine-dependent and vary with host load):
 | Metric | Legacy `Runtime.run` | AOM `AomSession` (internal loop, void create) |
 | --- | --- | --- |
 | Iterations | 1,000,000 | 1,000,000 |
-| Elapsed | ~108 ms | ~175 ms |
-| Peak working set | ~96 MB | ~39 MB |
-| AOM live objects / heap | n/a | 3 objects / 108 bytes |
+| Elapsed | ~108 ms | ~165 ms |
+| Peak working set | ~96 MB | ~36 MB |
+| AOM live objects / heap | n/a | 3 objects / 112 bytes |
 | Allocated handles / destroyed | n/a | 2,000,001 / 1,999,998 |
 | Reused slots | n/a | 1,999,997 (4 slots total) |
 
-Host-driven paths in the same run: `aom-void` ~216 ms, `aom` (handle-returning
-`new_linked_child`) ~235 ms, previous two-import `aom-two` ~272 ms, original
+Host-driven paths in the same run: `aom-void` ~200 ms, `aom` (handle-returning
+`new_linked_child`) ~220 ms, previous two-import `aom-two` ~272 ms, original
 five-import `aom-old` ~337 ms. Moving the loop inside Wasm with the void
 operation avoids one million export calls and all result-handle round trips.
 
 Interpretation: AOM deliberately trades throughput for deterministic memory use:
 each AOM operation crosses the Wasm host-import boundary, while the legacy loop
 keeps allocations inside Wasm. The legacy linear-memory workload grows with the
-loop; AOM memory stays bounded (4 slots, 3 live objects, 108 heap bytes) after
+loop; AOM memory stays bounded (4 slots, 3 live objects, 112 heap bytes) after
 two million creations. These numbers are a microbenchmark, not a general-purpose
 runtime or memory-manager comparison.
 
@@ -385,6 +388,8 @@ fixed table-read overhead; a four-command batch is roughly equal to four imports
 - `new_linked_child` two-level chain/back-reference creation in one import;
 - `new_linked_child_void`, prepared void exports, and an internal Wasm loop with
   bounded live objects/slots;
+- weak-field generation checks against reused slots and lazy handles for
+  unexposed internal objects;
 - batched ABI commands, result forwarding, strings, and Yenscript `table<int>`
   command buffers;
 - long-running Wasm calls with bounded live objects/slots;

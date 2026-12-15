@@ -19,11 +19,12 @@ type private AomSlot() =
     member val Kind = 0 with get, set
     member val RefCount = 0 with get, set
     member val Handle = 0 with get, set
+    member val Generation = 0 with get, set
     /// Strong references are stored as slot index + 1; 0 means null.
     member val Fields: int[] = Array.empty with get, set
     member val FieldCount = 0 with get, set
-    /// Weak references are stored as handles; handles are never reused.
-    member val WeakFields: int[] = Array.empty with get, set
+    /// Weak references are encoded as (generation << 32) | (slot index + 1).
+    member val WeakFields: int64[] = Array.empty with get, set
     member val WeakCount = 0 with get, set
     member val Bytes: byte[] = Array.empty with get, set
 
@@ -157,9 +158,20 @@ type AomHeap(maxObjects: int) =
     let ensureWeakCapacity (slot: AomSlot) (required: int) =
         if required > slot.WeakFields.Length then
             let capacity = max 4 (max required (slot.WeakFields.Length * 2))
-            let resized = Array.zeroCreate<int> capacity
+            let resized = Array.zeroCreate<int64> capacity
             Array.Copy(slot.WeakFields, resized, slot.WeakFields.Length)
             slot.WeakFields <- resized
+
+    let encodeWeak (index: int) (generation: int) : int64 =
+        (int64 (uint32 generation) <<< 32) ||| int64 (uint32 (index + 1))
+
+    let decodeWeak (value: int64) : int * int =
+        let low = int (uint32 value)
+
+        if low <= 0 then
+            -1, 0
+        else
+            low - 1, int (uint32 (value >>> 32))
 
     let slotIndex (handle: int) =
         if handle <= 0 then
@@ -318,11 +330,14 @@ type AomHeap(maxObjects: int) =
                 let existing = slots.[index]
                 existing.Kind <- kind
                 existing.RefCount <- 1
+                existing.Generation <-
+                    if existing.Generation = Int32.MaxValue then 1 else existing.Generation + 1
                 existing
             else
                 let created = AomSlot()
                 created.Kind <- kind
                 created.RefCount <- 1
+                created.Generation <- 1
                 slots.Add created
                 visitMarks.Add 0
                 created
@@ -424,9 +439,14 @@ type AomHeap(maxObjects: int) =
         if weakIndex >= maxFieldsPerObject then
             fail "weak field index too large"
 
-        valueIndex weakTarget |> ignore
+        let weakTargetIndex = valueIndex weakTarget
         let parentIndex = slotOfKind parentHandle 0
         let parentSlot = slots.[parentIndex]
+        let weakTargetEncoded =
+            if weakTargetIndex >= 0 then
+                encodeWeak weakTargetIndex slots.[weakTargetIndex].Generation
+            else
+                0L
         let childHandle = newSlot 0
         let childIndex = slotIndex childHandle
         let childSlot = slots.[childIndex]
@@ -435,11 +455,11 @@ type AomHeap(maxObjects: int) =
 
         if weakIndex >= childSlot.WeakCount then
             for gap in childSlot.WeakCount .. weakIndex - 1 do
-                childSlot.WeakFields.[gap] <- 0
+                childSlot.WeakFields.[gap] <- 0L
 
             childSlot.WeakCount <- weakIndex + 1
 
-        childSlot.WeakFields.[weakIndex] <- weakTarget
+        childSlot.WeakFields.[weakIndex] <- weakTargetEncoded
         let previous = if index < parentSlot.FieldCount then parentSlot.Fields.[index] else 0
         ensureFieldCapacity parentSlot (index + 1)
 
@@ -487,8 +507,12 @@ type AomHeap(maxObjects: int) =
         let parentSlotIndex = slotOfKind parentHandle 0
         let parentSlot = slots.[parentSlotIndex]
         let previous = if parentField < parentSlot.FieldCount then parentSlot.Fields.[parentField] else 0
-        let firstHandle = newSlot 0
-        let firstIndex = slotIndex firstHandle
+        let firstIndex, firstHandle =
+            if keepReturnRef then
+                let handle = newSlot 0
+                slotIndex handle, handle
+            else
+                newSlotInternal 0, 0
 
         // The returned first handle keeps the creation reference; the parent
         // field adds the second reference. Release the old parent graph now so
@@ -527,11 +551,11 @@ type AomHeap(maxObjects: int) =
 
         if weakIndex >= secondSlot.WeakCount then
             for gap in secondSlot.WeakCount .. weakIndex - 1 do
-                secondSlot.WeakFields.[gap] <- 0
+                secondSlot.WeakFields.[gap] <- 0L
 
             secondSlot.WeakCount <- weakIndex + 1
 
-        secondSlot.WeakFields.[weakIndex] <- firstHandle
+        secondSlot.WeakFields.[weakIndex] <- encodeWeak firstIndex firstSlot.Generation
         firstHandle
 
     member this.CreateLinkedChild(parentHandle: int, parentField: int, childField: int, weakIndex: int) : int =
@@ -597,19 +621,24 @@ type AomHeap(maxObjects: int) =
         if index >= maxFieldsPerObject then
             fail "weak field index too large"
 
-        valueIndex value |> ignore
+        let targetIndex = valueIndex value
         let objectIndex = slotOfKind objectHandle 0
         let slot = slots.[objectIndex]
+        let encoded =
+            if targetIndex >= 0 then
+                encodeWeak targetIndex slots.[targetIndex].Generation
+            else
+                0L
 
         ensureWeakCapacity slot (index + 1)
 
         if index >= slot.WeakCount then
             for gap in slot.WeakCount .. index - 1 do
-                slot.WeakFields.[gap] <- 0
+                slot.WeakFields.[gap] <- 0L
 
             slot.WeakCount <- index + 1
 
-        slot.WeakFields.[index] <- value
+        slot.WeakFields.[index] <- encoded
 
     member _.GetWeakField(objectHandle: int, index: int) : int =
         if index < 0 then
@@ -623,14 +652,19 @@ type AomHeap(maxObjects: int) =
         else
             let value = slot.WeakFields.[index]
 
-            if value <> 0 then
-                let targetIndex = handleFind value
+            if value <> 0L then
+                let targetIndex, generation = decodeWeak value
 
-                if targetIndex >= 0 then
+                if
+                    targetIndex >= 0
+                    && targetIndex < slots.Count
+                    && slots.[targetIndex].Kind >= 0
+                    && slots.[targetIndex].Generation = generation
+                then
                     retainIndex targetIndex
-                    value
+                    ensureHandle targetIndex
                 else
-                    slot.WeakFields.[index] <- 0
+                    slot.WeakFields.[index] <- 0L
                     0
             else
                 0
@@ -733,7 +767,7 @@ type AomHeap(maxObjects: int) =
                     heapBytes
                     + 32L
                     + int64 slot.FieldCount * 4L
-                    + int64 slot.WeakCount * 4L
+                    + int64 slot.WeakCount * 8L
                     + int64 slot.Bytes.Length
 
         { LiveObjects = liveCount

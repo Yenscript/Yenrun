@@ -430,6 +430,23 @@ public sealed class AomTests
     }
 
     [Fact]
+    public void WeakFieldsDoNotAliasReusedSlots()
+    {
+        var heap = new AomHeap(1_000);
+        var owner = heap.CreateObject();
+        var target = heap.CreateObject();
+        heap.SetWeakField(owner, 0, target);
+        heap.Release(target);
+
+        var replacement = heap.CreateObject();
+        Assert.Equal(0, heap.GetWeakField(owner, 0));
+
+        heap.Release(replacement);
+        heap.Release(owner);
+        Assert.Equal(0, heap.Stats.LiveObjects);
+    }
+
+    [Fact]
     public void VoidLinkedChildAndInternalLoopDoNotAccumulateTemporaries()
     {
         using var session = OpenSession("aom-api.wasm");
