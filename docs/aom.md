@@ -249,10 +249,10 @@ The operations are compiler ABI support for `@managed` native handles; app code
 normally does not call them directly. The managed AOM package is
 `examples/aom/aom-auto.ysp`, with a small module in `examples/aom/auto.ys`.
 Automatic ownership is deterministic reference counting with no GC. Strings and
-tables may be nested in tables; `@managed` native handles are currently rejected
-inside `table<T>` because their ownership is host-side. Values returned to the
-host are retained for host use; host-owned strings/tables without managed
-headers are treated as borrowed.
+tables may be nested in tables; tables may also contain `@managed` native
+handles, whose elements are retained and released through the package ownership
+operations. Values returned to the host are retained for host use; host-owned
+strings/tables without managed headers are treated as borrowed.
 
 ## Host API
 

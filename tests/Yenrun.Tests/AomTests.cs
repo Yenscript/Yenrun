@@ -633,6 +633,9 @@ public sealed class AomTests
 
         session.InvokeVoid("discardPair", []);
         Assert.Equal(0, heap.Stats.LiveObjects);
+
+        Assert.Equal(1, session.Invoke("handlesInTable", []));
+        Assert.Equal(0, heap.Stats.LiveObjects);
     }
 
     [Fact]
