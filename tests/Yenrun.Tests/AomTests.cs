@@ -636,6 +636,27 @@ public sealed class AomTests
     }
 
     [Fact]
+    public void AutomaticOwnershipModeManagesTablesAndStringsWithoutAom()
+    {
+        using var session =
+            new AomSession(
+                File.ReadAllBytes(Fixture("auto-yenscript.wasm")),
+                2_000_000_000,
+                2,
+                1_000,
+                new StringWriter(),
+                new StringWriter());
+
+        Assert.Equal(11, session.Invoke("aliasCheck", []));
+        Assert.Equal(4, session.Invoke("stringsCheck", []));
+        Assert.Equal(49_950_000, session.Invoke("churnTables", []));
+        Assert.Equal(600_000, session.Invoke("churnStrings", []));
+        Assert.Equal(2, session.Invoke("useMakeTable", []));
+        Assert.Equal(4, session.Invoke("useMakeString", []));
+        Assert.Equal(0, session.Heap.Stats.LiveObjects);
+    }
+
+    [Fact]
     public void YenscriptCompiledModuleUsesAomWithoutCompilerChanges()
     {
         using var session = OpenSession("aom-yenscript.wasm");

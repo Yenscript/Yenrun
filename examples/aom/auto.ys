@@ -1,4 +1,4 @@
-@ AutomaticOwnershipManagment;
+@AutomaticOwnershipManagment;
 using package "aom-auto.ysp" as aom;
 from aom import *;
 

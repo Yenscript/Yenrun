@@ -20,10 +20,10 @@ current linear-memory allocation behavior and remain compatible.
 - A module opts in by importing functions from `"aom"`. A Yenscript program can
   use the ordinary `.ysp` package in `examples/aom/aom.ysp`; no compiler or build
   change is required. Yenrun already registers the host imports.
-- Yenscript files that start with `@ AutomaticOwnershipManagment;` use
-  compiler-generated ownership for native types marked `@managed`. The package
-  `examples/aom/aom-auto.ysp` exposes such a handle type and the operations used
-  by the compiler.
+- Yenscript files that start with `@AutomaticOwnershipManagment;` automatically
+  manage ordinary `string` and `table<T>` values without importing AOM. Native
+  types marked `@managed` use compiler-generated AOM ownership through the
+  optional `examples/aom/aom-auto.ysp` package.
 - AOM objects are separate host-side objects, not Yenscript `table<T>` or string
   values. Converting between them requires explicit ABI calls.
 - AOM is deterministic reference counting, not a garbage collector. Follow the
@@ -65,7 +65,8 @@ roots.Remove(root);
 Before using AOM, check:
 
 - Do not expect automatic GC or automatic conversion of Yenscript tables/strings.
-  Automatic ownership mode only manages `@managed` native handles.
+  Automatic ownership mode manages ordinary tables/strings in the Yenscript
+  runtime and `@managed` native handles through AOM imports.
 - Release or root every owned handle; do not use a handle after releasing it.
 - Do not keep a temporary handle after the exported call returns unless it was
   stored in a strong field/array or transferred into a root set.
@@ -228,10 +229,14 @@ Consequences for module code:
 
 ### Automatic ownership mode
 
-Yenscript files may start with `@ AutomaticOwnershipManagment;` (or the
-`Management` spelling). In that mode the compiler manages native values whose
-package type is declared `@managed`; it emits the following operations instead
-of requiring manual `release` calls:
+Yenscript files may start with `@AutomaticOwnershipManagment;` (or the
+`Management` spelling). Ordinary `string` and `table<T>` values are managed
+inside the generated Wasm runtime with reference-counted linear-memory headers;
+no AOM imports or package are needed for them. The compiler inserts the header
+operations and recursive table cleanup automatically.
+
+For native values whose package type is declared `@managed`, the compiler emits
+the following AOM operations instead of requiring manual `release` calls:
 
 - `retain` for copies and parameter prologues;
 - `release` for scope exits, reassignment, and discarded results;
@@ -240,13 +245,14 @@ of requiring manual `release` calls:
 - `publish` for returned managed values so `AomSession` can transfer them to the
   host or an internal caller.
 
-The operations are compiler ABI support; app code normally does not call them
-directly. The managed AOM package is `examples/aom/aom-auto.ysp`, with a small
-module in `examples/aom/auto.ys`. Automatic ownership is still deterministic
-reference counting: there is no GC, strong cycles trap, and only `@managed`
-native handles are managed. Ordinary Yenscript strings and tables keep their
-linear-memory behavior. The compiler currently rejects `table<ManagedHandle>` in
-automatic mode because table elements do not carry ownership metadata.
+The operations are compiler ABI support for `@managed` native handles; app code
+normally does not call them directly. The managed AOM package is
+`examples/aom/aom-auto.ysp`, with a small module in `examples/aom/auto.ys`.
+Automatic ownership is deterministic reference counting with no GC. Strings and
+tables may be nested in tables; `@managed` native handles are currently rejected
+inside `table<T>` because their ownership is host-side. Values returned to the
+host are retained for host use; host-owned strings/tables without managed
+headers are treated as borrowed.
 
 ## Host API
 
