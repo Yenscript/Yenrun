@@ -36,7 +36,8 @@ Options:
 
 Exit code is `0` on success and `1` when instantiation, execution, or a trap
 fails. `console_print` goes to stdout; `console_warning` and `console_error`
-go to stderr with a `warning: ` / `error: ` prefix.
+go to stderr with a `warning: ` / `error: ` prefix. `console_read` reads one
+line from standard input for `console:read()`.
 
 ## Pack a module into an executable
 
@@ -84,8 +85,9 @@ trailer from its own executable, checks the length, and runs the slice.
 A module must:
 
 - import `env.console_print`, `env.console_warning`, `env.console_error` as
-  `(i32 ptr, i32 byteLength) -> ()` (only the imports actually declared are
-  required by Wasmtime; Yenrun always provides these three);
+  `(i32 ptr, i32 byteLength) -> ()` and `env.console_read` as
+  `(i32 ptr, i32 capacity) -> i32` (only the imports actually declared are
+  required by Wasmtime; Yenrun always provides these four);
 - export `memory` and `_start() -> ()`.
 
 `_start` is invoked exactly once. The instance is discarded afterwards; Yenrun

@@ -36,4 +36,26 @@ public sealed class RuntimeTests
         Assert.NotNull(error);
         Assert.Contains("out of fuel", error!, StringComparison.OrdinalIgnoreCase);
     }
+
+    [Fact]
+    public void ReadsConsoleInput()
+    {
+        var previous = Console.In;
+
+        try
+        {
+            Console.SetIn(new StringReader("hello from stdin\n"));
+            var stdout = new StringWriter();
+            var stderr = new StringWriter();
+            var error = Runtime.runWith(File.ReadAllBytes(Fixture("console-read.wasm")), 1_000_000, 64,
+                stdout, stderr);
+            Assert.Null(error);
+            Assert.Equal("you said: hello from stdin" + Environment.NewLine, stdout.ToString());
+            Assert.Equal("", stderr.ToString());
+        }
+        finally
+        {
+            Console.SetIn(previous);
+        }
+    }
 }

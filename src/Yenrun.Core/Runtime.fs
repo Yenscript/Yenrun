@@ -9,6 +9,7 @@ open Wasmtime
 /// invokes `_start` once, and disposes it; the module allocator is not reclaimed.
 module Runtime =
     let private strictUtf8 = UTF8Encoding(false, true)
+    let private hostUtf8 = UTF8Encoding(false, false)
 
     let private readHostString (caller: Caller) (ptr: int) (len: int) =
         if ptr < 0 || len < 0 then
@@ -32,6 +33,33 @@ module Runtime =
                 write text)
 
         linker.DefineFunction("env", name, callback)
+
+    let internal defineConsoleRead (linker: Linker) (readLine: unit -> string) =
+        let callback =
+            CallerFunc<int, int, int>(fun caller ptr capacity ->
+                if ptr < 0 || capacity < 0 then
+                    raise (TrapException("Invalid console input buffer"))
+
+                match caller.GetMemory("memory") with
+                | null -> raise (TrapException("Missing memory export"))
+                | memory ->
+                    if int64 ptr + int64 capacity > memory.GetLength() then
+                        raise (TrapException("Invalid console input buffer"))
+
+                    let bytes = hostUtf8.GetBytes(readLine ())
+                    let count = min bytes.Length capacity
+
+                    if count > 0 then
+                        bytes.AsSpan(0, count).CopyTo(memory.GetSpan<byte>(int64 ptr, count))
+
+                    count)
+
+        linker.DefineFunction("env", "console_read", callback)
+
+    let internal readConsoleLine () =
+        match Console.In.ReadLine() with
+        | null -> ""
+        | line -> line
 
     /// Runs one module with host console imports and resource limits.
     /// Returns None on success or Some(error message) on failure.
@@ -69,6 +97,7 @@ module Runtime =
                 defineConsole store linker "console_print" (fun text -> stdout.WriteLine text)
                 defineConsole store linker "console_warning" (fun text -> stderr.WriteLine("warning: " + text))
                 defineConsole store linker "console_error" (fun text -> stderr.WriteLine("error: " + text))
+                defineConsoleRead linker readConsoleLine
                 let aomHeap = AomHeap(1_000_000)
                 let aomMemory = ref None
                 AomHost.defineImports linker aomHeap aomMemory

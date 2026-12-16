@@ -43,6 +43,7 @@ type AomSession(wasm: byte[], fuel: int64, maxMemoryMiB: int, maxObjects: int, s
         Runtime.defineConsole store linker "console_print" (fun text -> stdout.WriteLine text)
         Runtime.defineConsole store linker "console_warning" (fun text -> stderr.WriteLine("warning: " + text))
         Runtime.defineConsole store linker "console_error" (fun text -> stderr.WriteLine("error: " + text))
+        Runtime.defineConsoleRead linker Runtime.readConsoleLine
         AomHost.defineImports linker heap aomMemory
 
     let instance =
