@@ -1,6 +1,6 @@
 # Yenrun
 
-A small test host for [Yenscript](https://github.com/CopperIron8/Yenscript) WebAssembly modules.
+A small test host for [Yenscript](https://github.com/Yenscript/Yenscript) WebAssembly modules.
 
 - `Yenrun.Core` (F#) embeds Wasmtime and runs one module instance.
 - `Yenrun.Cli` (C#) is the `yenrun` command: it runs `.wasm` files and **packs a
