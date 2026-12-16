@@ -649,6 +649,7 @@ public sealed class AomTests
 
         Assert.Equal(11, session.Invoke("aliasCheck", []));
         Assert.Equal(4, session.Invoke("stringsCheck", []));
+        Assert.Equal(15, session.Invoke("chainedGet", []));
         Assert.Equal(49_950_000, session.Invoke("churnTables", []));
         Assert.Equal(600_000, session.Invoke("churnStrings", []));
         Assert.Equal(2, session.Invoke("useMakeTable", []));
