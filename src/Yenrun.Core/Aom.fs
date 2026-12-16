@@ -821,6 +821,44 @@ type AomHeap(maxObjects: int) =
 
             tempHandles.Add handle
 
+    /// Removes one temporary handle from the current call scope without changing
+    /// its reference count. The caller takes ownership of that reference.
+    member internal _.AdoptTemporary(handle: int) : int =
+        if handle = 0 then
+            0
+        else
+            if callDepth <= 0 then
+                fail "temporary handle adopted outside a call scope"
+
+            let mutable found = false
+            let mutable position = tempHandles.Count - 1
+
+            while position >= 0 && not found do
+                if tempHandles.[position] = handle then
+                    tempHandles.RemoveAt position
+                    found <- true
+
+                position <- position - 1
+
+            if not found then
+                fail "handle is not a temporary"
+
+            handle
+
+    /// Transfers one owned reference into the current call scope so an exported
+    /// function can return it as a transferred temporary. The reference count is
+    /// unchanged.
+    member internal _.PublishTemporary(handle: int) : int =
+        if handle = 0 then
+            0
+        else
+            if callDepth <= 0 then
+                fail "temporary handle published outside a call scope"
+
+            slotIndex handle |> ignore
+            tempHandles.Add handle
+            handle
+
     member internal _.EndCall(resultHandle: int) : int =
         try
             if resultHandle <> 0 then
@@ -1250,6 +1288,24 @@ module AomHost =
                 | Some memory -> executeBatchRepeat memory tablePointer iterations
                 | None -> raise (TrapException("AOM: missing memory export")))
         )
+
+        linker.DefineFunction(
+            "aom",
+            "retain",
+            Func<int, int>(fun handle -> if handle = 0 then 0 else heap.Retain handle)
+        )
+
+        linker.DefineFunction(
+            "aom",
+            "release",
+            Action<int>(fun handle ->
+                if handle <> 0 then
+                    heap.Release handle)
+        )
+
+        linker.DefineFunction("aom", "adopt", Func<int, int>(fun handle -> heap.AdoptTemporary handle))
+
+        linker.DefineFunction("aom", "publish", Func<int, int>(fun handle -> heap.PublishTemporary handle))
 
         linker.DefineFunction("aom", "new_object", Func<int>(fun () -> temporary heap (heap.CreateObject())))
         linker.DefineFunction("aom", "new_array", Func<int>(fun () -> temporary heap (heap.CreateArray())))

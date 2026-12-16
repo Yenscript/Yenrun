@@ -20,6 +20,10 @@ current linear-memory allocation behavior and remain compatible.
 - A module opts in by importing functions from `"aom"`. A Yenscript program can
   use the ordinary `.ysp` package in `examples/aom/aom.ysp`; no compiler or build
   change is required. Yenrun already registers the host imports.
+- Yenscript files that start with `@ AutomaticOwnershipManagment;` use
+  compiler-generated ownership for native types marked `@managed`. The package
+  `examples/aom/aom-auto.ysp` exposes such a handle type and the operations used
+  by the compiler.
 - AOM objects are separate host-side objects, not Yenscript `table<T>` or string
   values. Converting between them requires explicit ABI calls.
 - AOM is deterministic reference counting, not a garbage collector. Follow the
@@ -61,6 +65,7 @@ roots.Remove(root);
 Before using AOM, check:
 
 - Do not expect automatic GC or automatic conversion of Yenscript tables/strings.
+  Automatic ownership mode only manages `@managed` native handles.
 - Release or root every owned handle; do not use a handle after releasing it.
 - Do not keep a temporary handle after the exported call returns unless it was
   stored in a strong field/array or transferred into a root set.
@@ -114,6 +119,10 @@ Imports are exported by the host in module `"aom"`:
 | `new_child_with_weak` | `(parent, index, weakTarget, weakIndex) -> i32` | Create an object, attach it to a strong field of `parent`, and set its weak field; returns an owned handle. All inputs are validated before mutation |
 | `new_linked_child` | `(parent, parentField, childField, weakIndex) -> i32` | Create parent → first → second strong chain, set second's weak field to first, and return first in one host call |
 | `new_linked_child_void` | `(parent, parentField, childField, weakIndex) -> ()` | Same creation/linking as `new_linked_child`, but no handle is returned and no temporary reference is created. This is the operation for long loops and void constructors |
+| `retain` | `(handle) -> i32` | Create a matching owned reference; the returned reference is not a call-scope temporary. `0` stays `0` |
+| `release` | `(handle) -> ()` | Release one owned reference; `0` is a no-op |
+| `adopt` | `(handle) -> i32` | Remove one temporary reference from the current call scope and transfer it to the caller without changing the count |
+| `publish` | `(handle) -> i32` | Add one owned reference to the current call scope for export-return transfer without changing the count |
 | `new_array` | `() -> i32` | New empty array/table; returns an owned handle |
 | `new_string` | `(ptr: i32, len: i32) -> i32` | Copy strict UTF-8 bytes from module memory (range-checked); returns an owned handle |
 | `batch` | `(commands: i32) -> i32` | Execute a command table (`table<int>`) in one host call; returns the number of executed commands |
@@ -216,6 +225,28 @@ Consequences for module code:
   locals or linear memory become dangling and trap if used after the call.
 - A module cannot keep an owned reference alive forever without a host root;
   there is no implicit collector to discover unreachable handles.
+
+### Automatic ownership mode
+
+Yenscript files may start with `@ AutomaticOwnershipManagment;` (or the
+`Management` spelling). In that mode the compiler manages native values whose
+package type is declared `@managed`; it emits the following operations instead
+of requiring manual `release` calls:
+
+- `retain` for copies and parameter prologues;
+- `release` for scope exits, reassignment, and discarded results;
+- `adopt` for owned results returned by host/user calls (removing the call-scope
+  temporary);
+- `publish` for returned managed values so `AomSession` can transfer them to the
+  host or an internal caller.
+
+The operations are compiler ABI support; app code normally does not call them
+directly. The managed AOM package is `examples/aom/aom-auto.ysp`, with a small
+module in `examples/aom/auto.ys`. Automatic ownership is still deterministic
+reference counting: there is no GC, strong cycles trap, and only `@managed`
+native handles are managed. Ordinary Yenscript strings and tables keep their
+linear-memory behavior. The compiler currently rejects `table<ManagedHandle>` in
+automatic mode because table elements do not carry ownership metadata.
 
 ## Host API
 

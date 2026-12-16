@@ -594,6 +594,48 @@ public sealed class AomTests
     }
 
     [Fact]
+    public void AutomaticOwnershipModeReleasesTemporariesAndGraphs()
+    {
+        using var session = OpenSession("aom-auto-yenscript.wasm");
+        var heap = session.Heap;
+
+        for (var i = 0; i < 1_000; i++)
+        {
+            var root = session.InvokeHandle("makePair", []);
+
+            if (i == 0)
+            {
+                Assert.Equal(2, heap.Stats.LiveObjects);
+                var child = session.InvokeHandle("childOf", [root]);
+                heap.Release(child);
+            }
+
+            heap.Release(root);
+            Assert.Equal(0, heap.Stats.LiveObjects);
+        }
+
+        var stats = heap.Stats;
+        Assert.Equal(0, stats.LiveObjects);
+        Assert.True(stats.SlotsAllocated < 20);
+        Assert.True(stats.SlotsReused > 1_000);
+
+        var replaced = session.InvokeHandle("replaceChild", []);
+        Assert.Equal(2, heap.Stats.LiveObjects);
+        var replacedChild = session.InvokeHandle("childOf", [replaced]);
+        heap.Release(replacedChild);
+        heap.Release(replaced);
+        Assert.Equal(0, heap.Stats.LiveObjects);
+
+        var looped = session.InvokeHandle("makeAfterLoop", []);
+        Assert.Equal(2, heap.Stats.LiveObjects);
+        heap.Release(looped);
+        Assert.Equal(0, heap.Stats.LiveObjects);
+
+        session.InvokeVoid("discardPair", []);
+        Assert.Equal(0, heap.Stats.LiveObjects);
+    }
+
+    [Fact]
     public void YenscriptCompiledModuleUsesAomWithoutCompilerChanges()
     {
         using var session = OpenSession("aom-yenscript.wasm");

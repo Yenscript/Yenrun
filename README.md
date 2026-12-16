@@ -103,6 +103,12 @@ linear-memory allocator, and Yenrun does not automatically convert its strings,
 tables, or allocations. To use AOM, import the `aom` package explicitly and
 follow its ownership rules.
 
+Yenscript modules can opt into compiler-generated ownership with
+`@ AutomaticOwnershipManagment;` and a `@managed` native handle type. Yenrun
+provides the `retain`/`release`/`adopt`/`publish` AOM imports used by that mode;
+see `examples/aom/aom-auto.ysp` and `examples/aom/auto.ys`. It is still
+deterministic reference counting without GC.
+
 AOM is *not a garbage collector*: there is no tracing, mark/sweep, or background
 collection. Objects are destroyed immediately when their last strong reference
 is released; slots are reused; strong cycles are rejected and cyclic graphs use
