@@ -12,7 +12,7 @@ yenrun - test host for Yenscript WebAssembly modules (MIT)
 
 Usage:
   yenrun run <program.wasm> [--fuel N] [--max-memory-mib N]
-  yenrun pack <program.wasm> [-o <output>] [--host <yenrun-executable>]
+  yenrun pack <program.wasm> [-o <output>] [--host <yenrun-executable>] [--fuel N] [--max-memory-mib N]
   yenrun info <file.wasm | packed-executable>
   yenrun --version
   yenrun --help
@@ -21,8 +21,10 @@ run   instantiate the module once, link env.console_print/warning/error/read,
       invoke _start and exit with 0 on success or 1 on a trap/error.
 pack  append the wasm module to a self-contained yenrun executable so the
       result runs the module when executed. Stages are printed to stderr.
-      The packed host reads YENRUN_FUEL and YENRUN_MAX_MEMORY_MIB from the
-      environment, defaulting to 1000000 and 64.
+      --fuel/--max-memory-mib bake resource defaults into the executable;
+      the packed host reads YENRUN_FUEL and YENRUN_MAX_MEMORY_MIB from the
+      environment, which override the baked values, defaulting to 1000000
+      and 64 when neither is set.
 info  print whether a file carries an embedded module and its size.
 """;
 
@@ -33,13 +35,15 @@ info  print whether a file carries an embedded module and its size.
             var self = Environment.ProcessPath;
             if (self is not null && File.Exists(self))
             {
-                var payload = Payload.tryReadPayloadFromFile(self);
+                var packed = Payload.tryReadPackedFromFile(self);
 
-                if (payload is not null)
+                if (packed is not null)
                     return Execute(
-                        payload,
-                        ReadEnvironmentLong("YENRUN_FUEL", DefaultFuel),
-                        ReadEnvironmentInt("YENRUN_MAX_MEMORY_MIB", DefaultMaxMemoryMiB));
+                        packed.Wasm,
+                        ReadEnvironmentLong("YENRUN_FUEL", packed.Fuel > 0 ? packed.Fuel : DefaultFuel),
+                        ReadEnvironmentInt(
+                            "YENRUN_MAX_MEMORY_MIB",
+                            packed.MaxMemoryMiB > 0 ? (int)packed.MaxMemoryMiB : DefaultMaxMemoryMiB));
             }
 
             return RunCommand(args);
@@ -130,6 +134,8 @@ info  print whether a file carries an embedded module and its size.
         var input = args[0];
         string? output = null;
         string? hostOverride = null;
+        long fuel = 0;
+        long maxMemory = 0;
 
         for (var index = 1; index < args.Length; index++)
         {
@@ -140,6 +146,12 @@ info  print whether a file carries an embedded module and its size.
                     break;
                 case "--host":
                     hostOverride = NextValue(args, ref index);
+                    break;
+                case "--fuel":
+                    fuel = ParseLong("--fuel", NextValue(args, ref index));
+                    break;
+                case "--max-memory-mib":
+                    maxMemory = ParseInt("--max-memory-mib", NextValue(args, ref index));
                     break;
                 default:
                     throw new ArgumentException("unknown option '" + args[index] + "'");
@@ -160,7 +172,7 @@ info  print whether a file carries an embedded module and its size.
         var hostBytes = File.ReadAllBytes(hostPath);
 
         PackStage(5, "append wasm payload");
-        var packed = Payload.append(hostBytes, wasm);
+        var packed = Payload.appendWithConfig(hostBytes, wasm, fuel, maxMemory);
         var fullOutput = Path.GetFullPath(output ?? DefaultOutputPath(input));
 
         PackStage(6, "write packed executable");
@@ -183,15 +195,22 @@ info  print whether a file carries an embedded module and its size.
         if (args.Length != 1)
             throw new ArgumentException("info requires one file");
 
-        var payload = Payload.tryReadPayloadFromFile(args[0]);
+        var packed = Payload.tryReadPackedFromFile(args[0]);
 
-        if (payload is null)
+        if (packed is null)
         {
             Console.WriteLine("no embedded module");
             return 0;
         }
 
-        Console.WriteLine("embedded wasm: " + payload.Length + " bytes");
+        Console.WriteLine("embedded wasm: " + packed.Wasm.Length + " bytes");
+
+        if (packed.Fuel > 0)
+            Console.WriteLine("baked fuel: " + packed.Fuel);
+
+        if (packed.MaxMemoryMiB > 0)
+            Console.WriteLine("baked max memory: " + packed.MaxMemoryMiB + " MiB");
+
         return 0;
     }
 

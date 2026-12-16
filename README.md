@@ -68,17 +68,30 @@ file, the .NET runtime, or `yenrun` beside it. `pack` prints its stages to stder
 
 `pack` refuses to use a framework-dependent host (one that needs a side-by-side
 `.dll`); pass `--host <path-to-single-file-yenrun>` to pack from another build.
-Packed programs read `YENRUN_FUEL` and `YENRUN_MAX_MEMORY_MIB` from the
-environment if they are set to positive integers.
 
-`yenrun info <file>` reports whether a file carries an embedded module.
+`pack --fuel N --max-memory-mib N` bakes resource defaults into the executable:
+
+```sh
+yenrun pack loop.wasm -o loop.exe --fuel 4000000000 --max-memory-mib 128
+./loop.exe   # runs with the baked defaults, no environment needed
+```
+
+Packed programs read `YENRUN_FUEL` and `YENRUN_MAX_MEMORY_MIB` from the
+environment if they are set to positive integers; the environment overrides the
+baked values, which override the built-in defaults (1000000 fuel, 64 MiB).
+
+`yenrun info <file>` reports whether a file carries an embedded module, its size,
+and any baked resource defaults.
 
 ## Payload format
 
-The packed executable is the host bytes followed by the wasm module, an 8-byte
-little-endian wasm length, and the 8-byte ASCII magic `YENRUN01` at the very end.
-Packing strips a previous payload first, so repacking is safe. The host reads the
-trailer from its own executable, checks the length, and runs the slice.
+The packed executable is the host bytes followed by the wasm module and a trailer.
+Format v1 ends with an 8-byte little-endian wasm length and the 8-byte ASCII magic
+`YENRUN01`. Format v2 (`YENRUN02`) inserts two little-endian i64 fields before the
+length — baked fuel and max memory MiB (0 = unset) — and is written when `pack`
+receives `--fuel`/`--max-memory-mib`. New hosts read both formats; packing strips a
+previous payload first, so repacking is safe. The host reads the trailer from its
+own executable, checks the length, and runs the slice.
 
 ## Host contract
 
