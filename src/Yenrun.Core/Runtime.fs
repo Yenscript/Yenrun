@@ -61,6 +61,9 @@ module Runtime =
         | null -> ""
         | line -> line
 
+    let internal defineRandomBits (linker: Linker) =
+        linker.DefineFunction("env", "random_bits", Func<int>(fun () -> Random.Shared.Next()))
+
     /// Runs one module with host console imports and resource limits.
     /// Returns None on success or Some(error message) on failure.
     let private runWithOption
@@ -98,6 +101,7 @@ module Runtime =
                 defineConsole store linker "console_warning" (fun text -> stderr.WriteLine("warning: " + text))
                 defineConsole store linker "console_error" (fun text -> stderr.WriteLine("error: " + text))
                 defineConsoleRead linker readConsoleLine
+                defineRandomBits linker
                 let aomHeap = AomHeap(1_000_000)
                 let aomMemory = ref None
                 AomHost.defineImports linker aomHeap aomMemory
