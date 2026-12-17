@@ -61,6 +61,21 @@ module Runtime =
         | null -> ""
         | line -> line
 
+    let internal defineConsoleBeep (linker: Linker) =
+        let callback =
+            CallerAction<int, int>(fun _ duration frequency ->
+                if duration < 0 || frequency < 37 || frequency > 32767 then
+                    raise (TrapException("Invalid console beep parameters"))
+
+                if duration > 0 then
+                    if OperatingSystem.IsWindows() then
+                        Console.Beep(frequency, duration)
+                    else
+                        Console.Out.Write('\a')
+                        Console.Out.Flush())
+
+        linker.DefineFunction("env", "console_beep", callback)
+
     let internal defineRandomBits (linker: Linker) =
         linker.DefineFunction("env", "random_bits", Func<int>(fun () -> Random.Shared.Next()))
 
@@ -101,6 +116,7 @@ module Runtime =
                 defineConsole store linker "console_warning" (fun text -> stderr.WriteLine("warning: " + text))
                 defineConsole store linker "console_error" (fun text -> stderr.WriteLine("error: " + text))
                 defineConsoleRead linker readConsoleLine
+                defineConsoleBeep linker
                 defineRandomBits linker
                 let aomHeap = AomHeap(1_000_000)
                 let aomMemory = ref None
