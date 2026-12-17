@@ -45,6 +45,7 @@ type AomSession(wasm: byte[], fuel: int64, maxMemoryMiB: int, maxObjects: int, s
         Runtime.defineConsole store linker "console_error" (fun text -> stderr.WriteLine("error: " + text))
         Runtime.defineConsoleRead linker Runtime.readConsoleLine
         Runtime.defineConsoleBeep linker
+        Runtime.defineConsoleColors linker stdout
         Runtime.defineRandomBits linker
         AomHost.defineImports linker heap aomMemory
 

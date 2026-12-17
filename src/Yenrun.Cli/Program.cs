@@ -17,7 +17,7 @@ Usage:
   yenrun --version
   yenrun --help
 
-run   instantiate the module once, link env.console_print/warning/error/read/beep,
+run   instantiate the module once, link env.console_print/warning/error/read/beep/colors,
       invoke _start and exit with 0 on success or 1 on a trap/error.
 pack  append the wasm module to a self-contained yenrun executable so the
       result runs the module when executed. Stages are printed to stderr.

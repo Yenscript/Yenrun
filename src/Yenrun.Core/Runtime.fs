@@ -76,6 +76,41 @@ module Runtime =
 
         linker.DefineFunction("env", "console_beep", callback)
 
+    let internal defineConsoleColors (linker: Linker) (stdout: TextWriter) =
+        let foregroundCodes = [| 30; 34; 32; 36; 31; 35; 33; 37; 90; 94; 92; 96; 91; 95; 93; 97 |]
+        let backgroundCodes = [| 40; 44; 42; 46; 41; 45; 43; 47; 100; 104; 102; 106; 101; 105; 103; 107 |]
+        let foreground = ref 7
+        let background = ref 0
+
+        let validate (value: int) =
+            if value < 0 || value > 15 then
+                raise (TrapException("Invalid console color"))
+
+        let emit (code: int) =
+            stdout.Write("\u001b[" + string code + "m")
+            stdout.Flush()
+
+        linker.DefineFunction("env", "console_get_text_color", Func<int>(fun () -> foreground.Value))
+        linker.DefineFunction("env", "console_get_background_color", Func<int>(fun () -> background.Value))
+
+        linker.DefineFunction(
+            "env",
+            "console_set_text_color",
+            CallerAction<int>(fun _ value ->
+                validate value
+                foreground.Value <- value
+                emit foregroundCodes.[value])
+        )
+
+        linker.DefineFunction(
+            "env",
+            "console_set_background_color",
+            CallerAction<int>(fun _ value ->
+                validate value
+                background.Value <- value
+                emit backgroundCodes.[value])
+        )
+
     let internal defineRandomBits (linker: Linker) =
         linker.DefineFunction("env", "random_bits", Func<int>(fun () -> Random.Shared.Next()))
 
@@ -117,6 +152,7 @@ module Runtime =
                 defineConsole store linker "console_error" (fun text -> stderr.WriteLine("error: " + text))
                 defineConsoleRead linker readConsoleLine
                 defineConsoleBeep linker
+                defineConsoleColors linker stdout
                 defineRandomBits linker
                 let aomHeap = AomHeap(1_000_000)
                 let aomMemory = ref None
