@@ -985,18 +985,42 @@ module AomHost =
                     batchFail "invalid batch table"
 
                 let elementCount = memoryInts.[baseIndex]
-                let stride = memoryInts.[baseIndex + 1]
-
-                if stride <> 4 then
-                    batchFail "invalid batch table stride"
 
                 if elementCount < 1 || elementCount > 1_000_000 then
                     batchFail "invalid batch table size"
 
-                if baseIndex + 2 + elementCount > memoryInts.Length then
-                    batchFail "invalid batch table range"
+                let legacyElementBase = baseIndex + 2
 
-                let commandCount = memoryInts.[baseIndex + 2]
+                let elementBase =
+                    if baseIndex + 4 <= memoryInts.Length then
+                        let capacity = memoryInts.[baseIndex + 1]
+                        let payloadPointer = memoryInts.[baseIndex + 2]
+
+                        if capacity >= 0 && capacity >= elementCount && payloadPointer > 0 && (payloadPointer &&& 3) = 0 then
+                            let elementBase = payloadPointer >>> 2
+
+                            if elementBase < 0 || elementBase + elementCount > memoryInts.Length then
+                                batchFail "invalid batch table range"
+
+                            elementBase
+                        else
+                            if memoryInts.[baseIndex + 1] <> 4 then
+                                batchFail "invalid batch table stride"
+
+                            if legacyElementBase + elementCount > memoryInts.Length then
+                                batchFail "invalid batch table range"
+
+                            legacyElementBase
+                    else
+                        if memoryInts.[baseIndex + 1] <> 4 then
+                            batchFail "invalid batch table stride"
+
+                        if legacyElementBase + elementCount > memoryInts.Length then
+                            batchFail "invalid batch table range"
+
+                        legacyElementBase
+
+                let commandCount = memoryInts.[elementBase]
 
                 if commandCount < 0 || commandCount > 1_000_000 then
                     batchFail "invalid batch command count"
@@ -1014,8 +1038,8 @@ module AomHost =
                 elif resultCount > 0 then
                     Array.Clear(batchResultSet, 0, resultCount)
 
-                let commandBase = baseIndex + 3
-                let resultBase = baseIndex + 3 + commandCount * 6
+                let commandBase = elementBase + 1
+                let resultBase = elementBase + 1 + commandCount * 6
 
                 let resolve (raw: int) =
                     if raw < 0 then
@@ -1136,18 +1160,42 @@ module AomHost =
                     batchFail "invalid batch table"
 
                 let elementCount = memoryInts.[baseIndex]
-                let stride = memoryInts.[baseIndex + 1]
-
-                if stride <> 4 then
-                    batchFail "invalid batch table stride"
 
                 if elementCount < 1 || elementCount > 1_000_000 then
                     batchFail "invalid batch table size"
 
-                if baseIndex + 2 + elementCount > memoryInts.Length then
-                    batchFail "invalid batch table range"
+                let legacyElementBase = baseIndex + 2
 
-                let commandCount = memoryInts.[baseIndex + 2]
+                let elementBase =
+                    if baseIndex + 4 <= memoryInts.Length then
+                        let capacity = memoryInts.[baseIndex + 1]
+                        let payloadPointer = memoryInts.[baseIndex + 2]
+
+                        if capacity >= 0 && capacity >= elementCount && payloadPointer > 0 && (payloadPointer &&& 3) = 0 then
+                            let elementBase = payloadPointer >>> 2
+
+                            if elementBase < 0 || elementBase + elementCount > memoryInts.Length then
+                                batchFail "invalid batch table range"
+
+                            elementBase
+                        else
+                            if memoryInts.[baseIndex + 1] <> 4 then
+                                batchFail "invalid batch table stride"
+
+                            if legacyElementBase + elementCount > memoryInts.Length then
+                                batchFail "invalid batch table range"
+
+                            legacyElementBase
+                    else
+                        if memoryInts.[baseIndex + 1] <> 4 then
+                            batchFail "invalid batch table stride"
+
+                        if legacyElementBase + elementCount > memoryInts.Length then
+                            batchFail "invalid batch table range"
+
+                        legacyElementBase
+
+                let commandCount = memoryInts.[elementBase]
 
                 if commandCount < 0 || commandCount > 1_000_000 then
                     batchFail "invalid batch command count"
@@ -1168,8 +1216,8 @@ module AomHost =
                     batchResultValues <- Array.zeroCreate<int> resultCount
                     batchResultSet <- Array.zeroCreate<bool> resultCount
 
-                let commandBase = baseIndex + 3
-                let resultBase = baseIndex + 3 + commandCount * 6
+                let commandBase = elementBase + 1
+                let resultBase = elementBase + 1 + commandCount * 6
                 let opcodes = Array.zeroCreate<int> commandCount
                 let argA = Array.zeroCreate<int> commandCount
                 let argB = Array.zeroCreate<int> commandCount

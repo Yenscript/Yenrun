@@ -153,12 +153,20 @@ not part of the module's linear memory limit.
 also reads module memory and has the same requirement.
 
 ```
-[elementCount, stride=4, elements...]
+[elementCount, capacity, payloadPointer, reserved]
+elements = payloadPointer .. payloadPointer + elementCount*4
 elements[0] = commandCount
 elements[1..] = commandCount records of six ints:
     [opcode, a, b, c, d, resultSlot]
 remaining elements = result area
 ```
+
+The table header is Yenscript table ABI v2; the host reads `elementCount` and the
+four-byte-aligned `payloadPointer`, ignores `reserved`, and validates that
+`capacity >= elementCount` and that the payload range is inside module memory.
+For already-precompiled fixtures and benchmarks, the host still accepts the legacy
+v1 batch-table layout `[elementCount, stride=4, elements...]`; newly compiled
+Yenscript tables always use v2.
 
 `resultSlot` is a zero-based index into the result area; `-1` means no result.
 If a slot is given, the command result is written there (void operations write
