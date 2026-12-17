@@ -111,6 +111,16 @@ module Runtime =
                 emit backgroundCodes.[value])
         )
 
+        linker.DefineFunction(
+            "env",
+            "console_reset_color",
+            Action(fun () ->
+                foreground.Value <- 7
+                background.Value <- 0
+                stdout.Write("\u001b[0m")
+                stdout.Flush())
+        )
+
     let internal defineRandomBits (linker: Linker) =
         linker.DefineFunction("env", "random_bits", Func<int>(fun () -> Random.Shared.Next()))
 

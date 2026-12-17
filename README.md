@@ -103,9 +103,10 @@ A module must:
   `(i32 ptr, i32 capacity) -> i32`, and `env.console_beep` as
   `(i32 milliseconds, i32 frequency) -> ()`, the color getters/setters
   `env.console_get_background_color`, `env.console_set_background_color`,
-  `env.console_get_text_color`, and `env.console_set_text_color`, plus
-  `env.random_bits() -> i32` (only the imports actually declared are required
-  by Wasmtime; Yenrun always provides these ten);
+  `env.console_get_text_color`, `env.console_set_text_color`, and
+  `env.console_reset_color`, plus `env.random_bits() -> i32` (only the imports
+  actually declared are required by Wasmtime; Yenrun always provides these
+  eleven);
 - export `memory` and `_start() -> ()`.
 
 `_start` is invoked exactly once. The instance is discarded afterwards; Yenrun
