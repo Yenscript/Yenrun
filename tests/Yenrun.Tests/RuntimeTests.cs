@@ -58,4 +58,31 @@ public sealed class RuntimeTests
             Console.SetIn(previous);
         }
     }
+
+    [Fact]
+    public void RunsAutomaticRecordsAndFlatTables()
+    {
+        var stdout = new StringWriter();
+        var stderr = new StringWriter();
+        var error = Runtime.runWith(File.ReadAllBytes(Fixture("records-auto.wasm")), 5_000_000, 2,
+            stdout, stderr);
+        Assert.Null(error);
+        Assert.Equal(
+            string.Join(Environment.NewLine, ["ab", "field-ok", "var-copy-ok", "get-copy-ok", "set-copy-ok",
+                "string-copy-ok", "loop-ok", "null-ok", "return-copy-ok"]) + Environment.NewLine,
+            stdout.ToString());
+        Assert.Equal("", stderr.ToString());
+    }
+
+    [Fact]
+    public void ReclaimsAutomaticRecordTablesDuringChurn()
+    {
+        var stdout = new StringWriter();
+        var stderr = new StringWriter();
+        var error = Runtime.runWith(File.ReadAllBytes(Fixture("records-churn.wasm")), 100_000_000, 2,
+            stdout, stderr);
+        Assert.Null(error);
+        Assert.Equal("churn-ok" + Environment.NewLine, stdout.ToString());
+        Assert.Equal("", stderr.ToString());
+    }
 }
