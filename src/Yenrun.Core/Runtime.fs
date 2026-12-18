@@ -1,8 +1,10 @@
 namespace Yenrun.Core
 
 open System
+open System.Diagnostics
 open System.IO
 open System.Text
+open System.Threading
 open Wasmtime
 
 /// Host runtime for compiled Yenscript modules. Each call creates one instance,
@@ -124,10 +126,115 @@ module Runtime =
     let internal defineRandomBits (linker: Linker) =
         linker.DefineFunction("env", "random_bits", Func<int>(fun () -> Random.Shared.Next()))
 
+    let internal defineOs (linker: Linker) (args: string array) =
+        let argBytes = args |> Array.map Encoding.UTF8.GetBytes
+        let elapsed = Stopwatch.StartNew()
+
+        let validate (name: string) (index: int) (count: int) =
+            if index < 0 || index >= count then
+                raise (TrapException("Invalid os." + name + " index"))
+
+        linker.DefineFunction("env", "os_args_count", Func<int>(fun () -> argBytes.Length))
+
+        linker.DefineFunction(
+            "env",
+            "os_arg_length",
+            Func<int, int>(fun index ->
+                validate "args" index argBytes.Length
+                argBytes.[index].Length)
+        )
+
+        linker.DefineFunction(
+            "env",
+            "os_arg_byte",
+            Func<int, int, int>(fun index position ->
+                validate "args" index argBytes.Length
+                let bytes = argBytes.[index]
+                validate "arg byte" position bytes.Length
+                int bytes.[position])
+        )
+
+        linker.DefineFunction(
+            "env",
+            "os_env_length",
+            CallerFunc<int, int, int>(fun caller ptr len ->
+                let name = readHostString caller ptr len
+
+                match Environment.GetEnvironmentVariable(name) with
+                | null -> 0
+                | value -> Encoding.UTF8.GetByteCount(value))
+        )
+
+        linker.DefineFunction(
+            "env",
+            "os_env_byte",
+            CallerFunc<int, int, int, int>(fun caller ptr len position ->
+                let name = readHostString caller ptr len
+
+                let bytes =
+                    match Environment.GetEnvironmentVariable(name) with
+                    | null -> [||]
+                    | value -> Encoding.UTF8.GetBytes(value)
+
+                validate "env byte" position bytes.Length
+                int bytes.[position])
+        )
+
+        linker.DefineFunction(
+            "env",
+            "os_cwd_length",
+            Func<int>(fun () -> Encoding.UTF8.GetByteCount(Directory.GetCurrentDirectory()))
+        )
+
+        linker.DefineFunction(
+            "env",
+            "os_cwd_byte",
+            Func<int, int>(fun position ->
+                let bytes = Encoding.UTF8.GetBytes(Directory.GetCurrentDirectory())
+                validate "cwd byte" position bytes.Length
+                int bytes.[position])
+        )
+
+        linker.DefineFunction(
+            "env",
+            "os_chdir",
+            CallerAction<int, int>(fun caller ptr len ->
+                let path = readHostString caller ptr len
+
+                try
+                    Directory.SetCurrentDirectory(path)
+                with error ->
+                    raise (TrapException("os.chdir failed: " + error.Message)))
+        )
+
+        linker.DefineFunction(
+            "env",
+            "os_now_seconds",
+            Func<int>(fun () -> int (DateTimeOffset.UtcNow.ToUnixTimeSeconds()))
+        )
+
+        linker.DefineFunction(
+            "env",
+            "os_monotonic_millis",
+            Func<int>(fun () -> int (min (int64 Int32.MaxValue) elapsed.ElapsedMilliseconds))
+        )
+
+        linker.DefineFunction(
+            "env",
+            "os_sleep_millis",
+            Action<int>(fun milliseconds ->
+                if milliseconds < 0 then
+                    raise (TrapException("Invalid os.sleepMillis duration"))
+
+                Thread.Sleep(milliseconds))
+        )
+
+        linker.DefineFunction("env", "os_exit", Action<int>(fun code -> Environment.Exit(code)))
+
     /// Runs one module with host console imports and resource limits.
     /// Returns None on success or Some(error message) on failure.
     let private runWithOption
-        (wasm: byte[] | null, fuel: int64, maxMemoryMiB: int, stdout: TextWriter, stderr: TextWriter)
+        (wasm: byte[] | null, fuel: int64, maxMemoryMiB: int, stdout: TextWriter, stderr: TextWriter, args: string array)
         : string option =
         match wasm with
         | null -> Some "not a core WebAssembly module"
@@ -164,6 +271,7 @@ module Runtime =
                 defineConsoleBeep linker
                 defineConsoleColors linker stdout
                 defineRandomBits linker
+                defineOs linker args
                 let aomHeap = AomHeap(1_000_000)
                 let aomMemory = ref None
                 AomHost.defineImports linker aomHeap aomMemory
@@ -208,10 +316,22 @@ module Runtime =
     let runWith
         (wasm: byte[] | null, fuel: int64, maxMemoryMiB: int, stdout: TextWriter, stderr: TextWriter)
         : string | null =
-        match runWithOption (wasm, fuel, maxMemoryMiB, stdout, stderr) with
+        match runWithOption (wasm, fuel, maxMemoryMiB, stdout, stderr, [||]) with
+        | Some error -> error
+        | None -> null
+
+    /// Runs one module with explicit streams and program arguments.
+    let runWithArgs
+        (wasm: byte[] | null, fuel: int64, maxMemoryMiB: int, stdout: TextWriter, stderr: TextWriter, args: string array)
+        : string | null =
+        match runWithOption (wasm, fuel, maxMemoryMiB, stdout, stderr, args) with
         | Some error -> error
         | None -> null
 
     /// Runs one module with the process console streams. Null result means success.
     let run (wasm: byte[] | null, fuel: int64, maxMemoryMiB: int) : string | null =
         runWith (wasm, fuel, maxMemoryMiB, Console.Out, Console.Error)
+
+    /// Runs one module with process console streams and program arguments.
+    let runArgs (wasm: byte[] | null, fuel: int64, maxMemoryMiB: int, args: string array) : string | null =
+        runWithArgs (wasm, fuel, maxMemoryMiB, Console.Out, Console.Error, args)

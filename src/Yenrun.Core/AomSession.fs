@@ -47,6 +47,7 @@ type AomSession(wasm: byte[], fuel: int64, maxMemoryMiB: int, maxObjects: int, s
         Runtime.defineConsoleBeep linker
         Runtime.defineConsoleColors linker stdout
         Runtime.defineRandomBits linker
+        Runtime.defineOs linker [||]
         AomHost.defineImports linker heap aomMemory
 
     let instance =

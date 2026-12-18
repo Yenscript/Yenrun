@@ -11,7 +11,7 @@ public static class Program
 yenrun - test host for Yenscript WebAssembly modules (MIT)
 
 Usage:
-  yenrun run <program.wasm> [--fuel N] [--max-memory-mib N]
+  yenrun run <program.wasm> [--fuel N] [--max-memory-mib N] [-- program-args...]
   yenrun pack <program.wasm> [-o <output>] [--host <yenrun-executable>] [--fuel N] [--max-memory-mib N]
   yenrun info <file.wasm | packed-executable>
   yenrun --version
@@ -43,7 +43,8 @@ info  print whether a file carries an embedded module and its size.
                         ReadEnvironmentLong("YENRUN_FUEL", packed.Fuel > 0 ? packed.Fuel : DefaultFuel),
                         ReadEnvironmentInt(
                             "YENRUN_MAX_MEMORY_MIB",
-                            packed.MaxMemoryMiB > 0 ? (int)packed.MaxMemoryMiB : DefaultMaxMemoryMiB));
+                            packed.MaxMemoryMiB > 0 ? (int)packed.MaxMemoryMiB : DefaultMaxMemoryMiB),
+                        args);
             }
 
             return RunCommand(args);
@@ -102,6 +103,7 @@ info  print whether a file carries an embedded module and its size.
         var file = args[0];
         var fuel = DefaultFuel;
         var maxMemory = DefaultMaxMemoryMiB;
+        var programArgs = new List<string>();
 
         for (var index = 1; index < args.Length; index++)
         {
@@ -113,12 +115,16 @@ info  print whether a file carries an embedded module and its size.
                 case "--max-memory-mib":
                     maxMemory = ParseInt("--max-memory-mib", NextValue(args, ref index));
                     break;
+                case "--":
+                    programArgs.AddRange(args[(index + 1)..]);
+                    index = args.Length;
+                    break;
                 default:
                     throw new ArgumentException("unknown option '" + args[index] + "'");
             }
         }
 
-        return Execute(File.ReadAllBytes(file), fuel, maxMemory);
+        return Execute(File.ReadAllBytes(file), fuel, maxMemory, programArgs.ToArray());
     }
 
     private static void PackStage(int number, string name)
@@ -249,9 +255,9 @@ info  print whether a file carries an embedded module and its size.
         return Path.GetFullPath(self);
     }
 
-    private static int Execute(byte[] wasm, long fuel, int maxMemoryMiB)
+    private static int Execute(byte[] wasm, long fuel, int maxMemoryMiB, string[]? programArgs = null)
     {
-        var error = Runtime.run(wasm, fuel, maxMemoryMiB);
+        var error = Runtime.runArgs(wasm, fuel, maxMemoryMiB, programArgs ?? []);
 
         if (error is null)
             return 0;

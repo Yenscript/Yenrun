@@ -106,7 +106,10 @@ A module must:
   `env.console_get_text_color`, `env.console_set_text_color`, and
   `env.console_reset_color`, plus `env.random_bits() -> i32` (only the imports
   actually declared are required by Wasmtime; Yenrun always provides these
-  eleven);
+  eleven), and the `operating_system` callbacks `env.os_args_count`,
+  `env.os_arg_length`, `env.os_arg_byte`, `env.os_env_length`, `env.os_env_byte`,
+  `env.os_cwd_length`, `env.os_cwd_byte`, `env.os_chdir`, `env.os_now_seconds`,
+  `env.os_monotonic_millis`, `env.os_sleep_millis`, and `env.os_exit`;
 - export `memory` and `_start() -> ()`.
 
 `_start` is invoked exactly once. The instance is discarded afterwards; Yenrun
@@ -115,6 +118,10 @@ source mapping yet. Modules that import additional package functions will fail
 to instantiate with a missing-import error. Memory and fuel limits are enforced
 by the store; a trap or out-of-fuel condition is reported on stderr with exit
 code `1` and the instance is not reused.
+
+`run` accepts program arguments after `--`; the `operating_system` package can use
+`os:args()` and `os:exit(code)`. Packed executables pass command-line arguments to
+the embedded module, and `os:exit` terminates with the requested process code.
 
 ## AOM: deterministic object management
 
