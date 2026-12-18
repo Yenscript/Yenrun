@@ -1,4 +1,4 @@
-﻿@ManualOwnershipManagment;
+@ManualOwnershipManagment;
 using package system;
 from system import *;
 
@@ -27,7 +27,7 @@ export fn strings(count: int): int {
     var total: int = 0;
     var i: int = 0;
     while (i < count) {
-        const text: string = strings:concat("abc", "def");
+    const text: string = "abc" + "def";
         total = total + text.Length;
         i = i + 1;
     }
