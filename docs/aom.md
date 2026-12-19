@@ -164,7 +164,7 @@ remaining elements = result area
 The table header is Yenscript table ABI v2; the host reads `elementCount` and the
 four-byte-aligned `payloadPointer`, ignores `reserved`, and validates that
 `capacity >= elementCount` and that the payload range is inside module memory.
-For already-precompiled fixtures and benchmarks, the host still accepts the legacy
+For already-precompiled fixtures, the host still accepts the legacy
 v1 batch-table layout `[elementCount, stride=4, elements...]`; newly compiled
 Yenscript tables always use v2.
 
@@ -204,7 +204,7 @@ call returns. Yenscript can use the ABI directly through `table<int>` without
 compiler changes (see `batchStep` in `examples/aom/main.ys`).
 
 Batch has a fixed per-call cost for validating and reading the table from Wasm
-memory. For very small groups (the benchmark's two-operation step), the
+memory. For very small groups, the
 two-import composite path is faster; batching pays off when one call carries a
 larger group of operations.
 
@@ -387,8 +387,8 @@ The hot path avoids the main allocations and repeated lookups:
 - `batch` executes many AOM operations from a Yenscript `table<int>` in one host
   call, with optional result forwarding between commands. `batch_repeat` parses
   such a table once into host arrays and executes non-handle commands many times
-  without re-reading/re-validating the table; the batch-repeat benchmark uses a
-  64-command table to perform one million graph replacements from one export call.
+  without re-reading/re-validating the table; a reusable 64-command table can be
+  repeated from one export call.
 - `CreateLinkedChildCore` has a zero-index fast path for the common
   `0/0/0` field layout, avoiding the general grow/validation paths.
 - Allocation statistics are derived in `Stats` (`TotalAllocated` from live and
@@ -401,113 +401,6 @@ The hot path avoids the main allocations and repeated lookups:
 - A handle returned directly from an export transfers its temporary reference to
   the host instead of doing an extra retain/release pair.
 - Temporary-handle tracking and call scopes are reused across invocations.
-
-For the 1,000,000-step AOM benchmark, the batch-repeat path is roughly 13x faster
-than the initial reference-counting implementation (~1.53 s -> ~0.12 s in the
-stage harness on the development machine), while retaining bounded memory and
-immediate destruction semantics.
-
-## Benchmark against the current Yenrun path
-
-Run:
-
-```sh
-dotnet run --project benchmarks/AomBenchmark/AomBenchmark.csproj -c Release -- legacy
-dotnet run --project benchmarks/AomBenchmark/AomBenchmark.csproj -c Release -- aom
-dotnet run --project benchmarks/AomBenchmark/AomBenchmark.csproj -c Release -- aom-void
-dotnet run --project benchmarks/AomBenchmark/AomBenchmark.csproj -c Release -- aom-loop
-dotnet run --project benchmarks/AomBenchmark/AomBenchmark.csproj -c Release -- aom-batch-loop8
-dotnet run --project benchmarks/AomBenchmark/AomBenchmark.csproj -c Release -- aom-batch-loop16
-dotnet run --project benchmarks/AomBenchmark/AomBenchmark.csproj -c Release -- aom-batch-loop64
-dotnet run --project benchmarks/AomBenchmark/AomBenchmark.csproj -c Release -- aom-batch-repeat8
-dotnet run --project benchmarks/AomBenchmark/AomBenchmark.csproj -c Release -- aom-batch-repeat16
-dotnet run --project benchmarks/AomBenchmark/AomBenchmark.csproj -c Release -- aom-batch-repeat64
-dotnet run --project benchmarks/AomBenchmark/AomBenchmark.csproj -c Release -- aom-two
-dotnet run --project benchmarks/AomBenchmark/AomBenchmark.csproj -c Release -- aom-batch
-```
-
-`aom-loop` runs the whole 1,000,000-iteration loop inside one Wasm call using
-`new_linked_child_void`; `aom-void` keeps the host loop but uses the void
-operation and a prepared void export; `aom` uses the handle-returning
-`new_linked_child`. `aom-batch-loop8/16/64` builds a reusable table of that many opcode-17 commands
-and calls `batch` in a Wasm loop, performing multiple graph replacements per host
-import. `aom-batch-repeat8/16/64` uses the same table with `batch_repeat`, so the
-table is parsed once and repeated entirely inside the host call. `aom-batch` uses
-the batched `table<int>` ABI for a single two-operation step; `aom-two` uses the
-previous two-import `new_child` + `new_child_with_weak` path; `aom-old` uses the
-original five-import sequence. `batch-many` and `kind4` compare one four-command
-batch against four imports. `batch-noop` measures empty-batch overhead; `alloc`,
-`noop`, and `ping` are other diagnostics.
-
-The benchmark uses 1,000,000 iterations. `legacy` runs a Yenscript-compiled loop
-that allocates two linear-memory tables per iteration and never frees them until
-the instance ends; `aom` runs an `AomSession` loop that creates a two-object
-weak/strong cycle under a rooted object on every iteration, releases the returned
-handle, and reuses AOM storage.
-
-Measured on the development machine (Windows x64, .NET 10, Wasmtime 50.0.1; the
-numbers are machine-dependent and vary with host load):
-
-| Metric | Legacy `Runtime.run` | AOM `AomSession` (batch repeat, 64 commands) |
-| --- | --- | --- |
-| Iterations | 1,000,000 | 1,000,000 |
-| Elapsed | ~108 ms | ~120 ms |
-| Peak working set | ~96 MB | ~32 MB |
-| AOM live objects / heap | n/a | 3 objects / 112 bytes |
-| Objects allocated / destroyed | n/a | 2,000,001 / 1,999,998 |
-| Reused slots | n/a | 1,999,997 (4 slots total) |
-
-In the same run, the Wasm-internal loop `aom-loop` is ~153 ms and batch-loop
-with 64 commands is ~156 ms. `batch_repeat64` removes the per-batch host import
-and the Wasm loop while still performing each graph replacement; `batch_repeat8`
-is ~123 ms and `batch_repeat16` ~134 ms in that run. Host-driven paths:
-`aom-void` ~200 ms, `aom` (handle-returning `new_linked_child`) ~220 ms,
-previous two-import `aom-two` ~272 ms, original five-import `aom-old` ~337 ms.
-Moving the loop inside Wasm with the void operation avoids one million export
-calls and all result-handle round trips; batch/repeat additionally amortizes the
-remaining host imports and table parsing.
-
-Interpretation: AOM deliberately trades throughput for deterministic memory use:
-each AOM operation crosses the Wasm host-import boundary, while the legacy loop
-keeps allocations inside Wasm. The legacy linear-memory workload grows with the
-loop; AOM memory stays bounded (4 slots, 3 live objects, 112 heap bytes) after
-two million creations. These numbers are a microbenchmark, not a general-purpose
-runtime or memory-manager comparison.
-
-## Historical stage benchmark
-
-Run:
-
-```sh
-pwsh benchmarks/AomBenchmark/compare-stages.ps1 -Runs 3
-```
-
-The harness creates detached `git worktree`s for each benchmarked commit, builds
-that commit's benchmark, runs the modes in round-robin rounds, and writes
-[stage-results.md](../benchmarks/AomBenchmark/stage-results.md) with medians and
-per-run values. It compares:
-
-- the default AOM path at each optimization stage;
-- the original five-import workload across the later stages;
-- the batched ABI against individual imports;
-- the legacy `Runtime.run` baseline.
-
-Summary of the checked-in run (1,000,000 iterations, median of 3, machine-dependent):
-
-| Stage | Commit | Change | Median |
-| --- | --- | --- | ---: |
-| 1 | `17b77b7` | Initial AOM reference counting | 1,533.7 ms |
-| 2 | `ca530c5` | Typed delegates/caches | 710.1 ms |
-| 3 | `1fe983f` | Heap map/fields and cycle fast path | 500.5 ms |
-| 4 | `775de7c` | Composite `new_child`, chunked handle table | 470.4 ms |
-| 5 | `568c6a3` | Two imports + prepared exports | 323.1 ms |
-| 6 | `1e57381` | Batched ABI added; 2-import composite fastest | 320.9 ms |
-
-The same five-import workload drops from ~545 ms (stage 4) to ~415–419 ms
-(stages 5–6) thanks to prepared exports and heap improvements. A two-command
-batch is slower than the two-import composite (~336 ms vs ~321 ms) because of
-fixed table-read overhead; a four-command batch is roughly equal to four imports
-(~302 ms vs ~304 ms). The legacy baseline is ~141 ms in the same run.
 
 ## Tests
 

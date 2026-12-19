@@ -148,7 +148,7 @@ use `AomSession`.
 The ABI is exposed through `aom.*` imports and does not require Yenscript
 language or compiler changes. Legacy modules do not import it and run unchanged.
 See [docs/aom.md](docs/aom.md) for the quick-start checklist, ABI, ownership
-rules, limitations, tests, and the benchmark against the legacy Yenrun path. A
+rules, limitations, and tests. A
 Yenscript package using the ABI is in `examples/aom/aom.ysp`; its test module is
 compiled from `examples/aom/main.ys`.
 
