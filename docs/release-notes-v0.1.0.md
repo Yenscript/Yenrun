@@ -19,6 +19,10 @@ WebAssembly modules.
   opt-in and has no garbage collector.
 - Host compatibility imports for the M1 fixture suite (`external`, `objects`,
   and `package-code`).
+- Host implementation of the expanded Yenscript console ABI:
+  `env.console_write` for newline-free output and `env.console_control` for
+  terminal size/TTY queries, key polling, flush, raw/echo control hooks, and
+  ANSI capability reporting.
 
 ## Yenscript integration
 
