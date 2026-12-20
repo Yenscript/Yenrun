@@ -38,5 +38,7 @@ jobs:
       - name: Pack and run hello fixture
         run: |
           ./artifacts/publish/yenrun run tests/Yenrun.Tests/fixtures/hello.wasm
+          ./artifacts/publish/yenrun build tests/Yenrun.Tests/fixtures/hello.wasm --target linux-x64 -o artifacts/hello-built
+          ./artifacts/hello-built
           ./artifacts/publish/yenrun pack tests/Yenrun.Tests/fixtures/hello.wasm -o artifacts/hello
           ./artifacts/hello

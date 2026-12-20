@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using Yenrun.Core;
 
 namespace Yenrun.Cli;
@@ -6,21 +7,28 @@ public static class Program
 {
     private const long DefaultFuel = 1_000_000;
     private const int DefaultMaxMemoryMiB = 64;
+    private static readonly string[] SupportedTargets = ["win-x64", "linux-x64", "osx-x64", "osx-arm64"];
 
     private const string Usage = """
 yenrun - test host for Yenscript WebAssembly modules (MIT)
 
 Usage:
   yenrun run <program.wasm> [--fuel N] [--max-memory-mib N] [-- program-args...]
-  yenrun pack <program.wasm> [-o <output>] [--host <yenrun-executable>] [--fuel N] [--max-memory-mib N]
+  yenrun build <program.wasm> [--target <rid>] [-o <output>] [--host <host-executable>] [--fuel N] [--max-memory-mib N]
+  yenrun build <rid> <program.wasm> ...
+  yenrun pack <program.wasm> ... (alias for build)
   yenrun info <file.wasm | packed-executable>
   yenrun --version
   yenrun --help
 
 run   instantiate the module once, link env.console_print/warning/error/read/beep/colors,
       invoke _start and exit with 0 on success or 1 on a trap/error.
-pack  append the wasm module to a self-contained yenrun executable so the
-      result runs the module when executed. Stages are printed to stderr.
+pack  append the wasm module to a host executable so the result runs the module
+      when executed. Stages are printed to stderr. `build` is the preferred name.
+      The target defaults to the current system; supported RIDs are win-x64,
+      linux-x64, osx-x64, and osx-arm64 (aliases: win/windows, linux, mac/macos).
+      For cross-target builds place host executables under YENRUN_HOSTS_DIR or
+      next to yenrun in hosts/<rid>/; --host <path> selects one explicitly.
       --fuel/--max-memory-mib bake resource defaults into the executable;
       the packed host reads YENRUN_FUEL and YENRUN_MAX_MEMORY_MIB from the
       environment, which override the baked values, defaulting to 1000000
@@ -69,7 +77,7 @@ info  print whether a file carries an embedded module and its size.
             "--help" or "-h" or "help" => ShowHelp(),
             "--version" or "version" => ShowVersion(),
             "run" => RunModule(args[1..]),
-            "pack" => PackModule(args[1..]),
+            "build" or "pack" => BuildModule(args[1..]),
             "info" => ShowInfo(args[1..]),
             _ => UnknownCommand(args[0])
         };
@@ -132,18 +140,19 @@ info  print whether a file carries an embedded module and its size.
         Console.Error.WriteLine($"[{number}/6] {name}");
     }
 
-    private static int PackModule(string[] args)
+    private static int BuildModule(string[] args)
     {
         if (args.Length == 0)
-            throw new ArgumentException("pack requires a .wasm file");
+            throw new ArgumentException("build requires a .wasm file");
 
-        var input = args[0];
         string? output = null;
         string? hostOverride = null;
+        string? targetOption = null;
         long fuel = 0;
         long maxMemory = 0;
+        var positionals = new List<string>();
 
-        for (var index = 1; index < args.Length; index++)
+        for (var index = 0; index < args.Length; index++)
         {
             switch (args[index])
             {
@@ -153,6 +162,9 @@ info  print whether a file carries an embedded module and its size.
                 case "--host":
                     hostOverride = NextValue(args, ref index);
                     break;
+                case "--target" or "--platform":
+                    targetOption = NormalizeTarget(NextValue(args, ref index));
+                    break;
                 case "--fuel":
                     fuel = ParseLong("--fuel", NextValue(args, ref index));
                     break;
@@ -160,9 +172,48 @@ info  print whether a file carries an embedded module and its size.
                     maxMemory = ParseInt("--max-memory-mib", NextValue(args, ref index));
                     break;
                 default:
-                    throw new ArgumentException("unknown option '" + args[index] + "'");
+                    if (args[index].StartsWith('-'))
+                        throw new ArgumentException("unknown option '" + args[index] + "'");
+                    positionals.Add(args[index]);
+                    break;
             }
         }
+
+        if (positionals.Count is < 1 or > 2)
+            throw new ArgumentException("build accepts <program.wasm> and optional <target>");
+
+        string input;
+        string? positionalTarget = null;
+
+        if (positionals.Count == 1)
+        {
+            input = positionals[0];
+        }
+        else if (IsSupportedTarget(NormalizeTarget(positionals[0])))
+        {
+            positionalTarget = NormalizeTarget(positionals[0]);
+            input = positionals[1];
+        }
+        else if (IsSupportedTarget(NormalizeTarget(positionals[1])))
+        {
+            positionalTarget = NormalizeTarget(positionals[1]);
+            input = positionals[0];
+        }
+        else
+        {
+            throw new ArgumentException(
+                "build accepts <program.wasm> and optional <target>; supported targets: "
+                + string.Join(", ", SupportedTargets));
+        }
+
+        if (positionalTarget is not null && targetOption is not null)
+            throw new ArgumentException("target was specified both positionally and with --target");
+
+        var target = targetOption ?? positionalTarget ?? HostTarget();
+
+        if (!IsSupportedTarget(target))
+            throw new ArgumentException(
+                "unsupported target '" + target + "'; supported targets: " + string.Join(", ", SupportedTargets));
 
         PackStage(1, "read wasm module");
         var wasm = File.ReadAllBytes(input);
@@ -171,15 +222,15 @@ info  print whether a file carries an embedded module and its size.
         if (!Payload.isWasm(wasm))
             throw new ArgumentException("not a core WebAssembly module: " + input);
 
-        PackStage(3, "resolve host executable");
-        var hostPath = ResolveHostExecutable(hostOverride);
+        PackStage(3, "resolve host executable for " + target);
+        var hostPath = ResolveHostExecutable(target, hostOverride);
 
         PackStage(4, "read host executable");
         var hostBytes = File.ReadAllBytes(hostPath);
 
         PackStage(5, "append wasm payload");
         var packed = Payload.appendWithConfig(hostBytes, wasm, fuel, maxMemory);
-        var fullOutput = Path.GetFullPath(output ?? DefaultOutputPath(input));
+        var fullOutput = Path.GetFullPath(output ?? DefaultOutputPath(input, target));
 
         PackStage(6, "write packed executable");
 
@@ -192,7 +243,7 @@ info  print whether a file carries an embedded module and its size.
             File.SetUnixFileMode(fullOutput, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute |
                 UnixFileMode.GroupRead | UnixFileMode.GroupExecute | UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
 
-        Console.WriteLine("packed " + input + " -> " + fullOutput);
+        Console.WriteLine("built " + input + " -> " + fullOutput + " (" + target + ")");
         return 0;
     }
 
@@ -220,39 +271,89 @@ info  print whether a file carries an embedded module and its size.
         return 0;
     }
 
-    private static string DefaultOutputPath(string input)
+    private static string DefaultOutputPath(string input, string target)
     {
         var directory = Path.GetDirectoryName(Path.GetFullPath(input))!;
         var name = Path.GetFileNameWithoutExtension(input);
-        return Path.Combine(directory, OperatingSystem.IsWindows() ? name + ".exe" : name);
+        return Path.Combine(directory, target.StartsWith("win-", StringComparison.Ordinal) ? name + ".exe" : name);
     }
 
-    private static string ResolveHostExecutable(string? hostOverride)
+    private static string HostTarget()
+    {
+        var arm64 = RuntimeInformation.ProcessArchitecture == Architecture.Arm64;
+
+        if (OperatingSystem.IsWindows()) return arm64 ? "win-arm64" : "win-x64";
+        if (OperatingSystem.IsMacOS()) return arm64 ? "osx-arm64" : "osx-x64";
+        if (OperatingSystem.IsLinux()) return arm64 ? "linux-arm64" : "linux-x64";
+        return "unknown";
+    }
+
+    private static string NormalizeTarget(string value) =>
+        value.ToLowerInvariant() switch
+        {
+            "win" or "windows" => "win-x64",
+            "linux" => "linux-x64",
+            "osx" or "mac" or "macos" => "osx-arm64",
+            _ => value
+        };
+
+    private static bool IsSupportedTarget(string value) => SupportedTargets.Contains(value);
+
+    private static string HostExecutableName(string target) =>
+        target.StartsWith("win-", StringComparison.Ordinal) ? "yenrun.exe" : "yenrun";
+
+    private static string? CurrentSingleFileHost()
+    {
+        var self = Environment.ProcessPath;
+        if (self is null || !File.Exists(self)) return null;
+
+        var executableName = Path.GetFileNameWithoutExtension(self);
+        if (executableName.Equals("dotnet", StringComparison.OrdinalIgnoreCase)) return null;
+
+        var sidecar = Path.Combine(Path.GetDirectoryName(self)!, executableName + ".dll");
+        return File.Exists(sidecar) ? null : Path.GetFullPath(self);
+    }
+
+    private static string ResolveHostExecutable(string target, string? hostOverride)
     {
         if (hostOverride is not null)
             return Path.GetFullPath(hostOverride);
 
         var self = Environment.ProcessPath;
-        if (self is null)
-            throw new InvalidOperationException("cannot locate the current executable; pass --host <path>");
+        var currentHost = CurrentSingleFileHost();
 
-        var executableName = Path.GetFileNameWithoutExtension(self);
+        if (target == HostTarget() && currentHost is not null)
+            return currentHost;
 
-        if (executableName.Equals("dotnet", StringComparison.OrdinalIgnoreCase))
+        var executableName = HostExecutableName(target);
+        var roots = new List<string>();
+
+        var environmentRoot = Environment.GetEnvironmentVariable("YENRUN_HOSTS_DIR");
+        if (!string.IsNullOrWhiteSpace(environmentRoot))
+            roots.Add(environmentRoot);
+
+        if (self is not null)
+        {
+            roots.Add(Path.Combine(Path.GetDirectoryName(self)!, "hosts"));
+            roots.Add(Path.Combine(AppContext.BaseDirectory, "hosts"));
+        }
+
+        roots.Add(Path.Combine(Environment.CurrentDirectory, "artifacts", "hosts"));
+
+        foreach (var root in roots.Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            var candidate = Path.Combine(root, target, executableName);
+            if (File.Exists(candidate)) return Path.GetFullPath(candidate);
+        }
+
+        if (target == HostTarget() && currentHost is null)
             throw new InvalidOperationException(
-                "yenrun is running under the dotnet host; pass --host <path> or use a published host executable");
+                "the current host is framework-dependent and no single-file host bundle was found; pass --host <path>, " +
+                "set YENRUN_HOSTS_DIR, or place hosts/" + target + "/" + executableName + " next to yenrun");
 
-        var sidecar = Path.Combine(
-            Path.GetDirectoryName(self)!,
-            executableName + ".dll");
-
-        if (File.Exists(sidecar))
-            throw new InvalidOperationException(
-                "the current host needs side-by-side .NET files; publish a single-file host " +
-                "(`dotnet publish -c Release -r <rid> --self-contained true -p:PublishSingleFile=true`) " +
-                "or pass --host <path>");
-
-        return Path.GetFullPath(self);
+        throw new InvalidOperationException(
+            "no host executable for target '" + target + "'; pass --host <path>, set YENRUN_HOSTS_DIR, " +
+            "or place hosts/" + target + "/" + executableName + " next to yenrun");
     }
 
     private static int Execute(byte[] wasm, long fuel, int maxMemoryMiB, string[]? programArgs = null)

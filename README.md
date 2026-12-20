@@ -40,40 +40,53 @@ go to stderr with a `warning: ` / `error: ` prefix. `console_read` reads one
 line from standard input for `console:read()`. `console_beep` plays a tone via
 `Console.Beep` on Windows and falls back to a terminal bell elsewhere.
 
-## Pack a module into an executable
+## Build a module into an executable
 
-Build a self-contained single-file host first, then use it to pack modules:
+`yenrun build` appends a wasm module to a standalone host executable. The target
+defaults to the current system and can be selected explicitly:
 
 ```sh
-dotnet publish src/Yenrun.Cli/Yenrun.Cli.csproj -c Release -r win-x64 \
-  --self-contained true -p:PublishSingleFile=true \
-  -p:IncludeNativeLibrariesForSelfExtract=true -o artifacts/publish/win-x64
-
-artifacts/publish/win-x64/yenrun.exe pack hello.wasm -o hello.exe
-./hello.exe
+yenrun build hello.wasm -o hello
+yenrun build hello.wasm --target linux-x64 -o hello-linux
+yenrun build osx-arm64 hello.wasm -o hello-macos
 ```
 
-On Linux/macOS use the matching runtime identifier (`linux-x64`, `osx-arm64`, ...)
-and a host without the `.exe` suffix. `pack` appends the wasm module to a copy of
-the current host; the packed program is standalone and does not need the `.wasm`
-file, the .NET runtime, or `yenrun` beside it. `pack` prints its stages to stderr:
+Supported targets are `win-x64`, `linux-x64`, `osx-x64`, and `osx-arm64`;
+`win`/`windows`, `linux`, and `mac`/`macos` are accepted as aliases (macOS maps
+to `osx-arm64`). The default output name follows the target: `hello.exe` for
+Windows and `hello` for Linux/macOS. The old `pack` command is kept as an alias
+for `build`.
+
+Because the wasm payload is identical on every platform, cross-target packaging
+only needs a host executable for the requested target. `yenrun` looks for one in:
+
+1. `--host <path>`;
+2. `YENRUN_HOSTS_DIR/<target>/yenrun[.exe]`;
+3. `hosts/<target>/yenrun[.exe]` next to the current `yenrun` executable;
+4. `artifacts/hosts/<target>/yenrun[.exe]` in the current directory.
+
+When the target matches the current system and `yenrun` is already a published
+single-file executable, it uses itself. A framework-dependent `dotnet run` build
+therefore needs `--host` or a host bundle. On Windows a generated Linux/macOS
+file has no Unix executable bit until it is transferred to a Unix filesystem
+and marked executable (for example `chmod +x hello`); release archives preserve
+the mode.
+
+Build stages are printed to stderr:
 
 ```text
 [1/6] read wasm module
 [2/6] validate wasm module
-[3/6] resolve host executable
+[3/6] resolve host executable for <rid>
 [4/6] read host executable
 [5/6] append wasm payload
 [6/6] write packed executable
 ```
 
-`pack` refuses to use a framework-dependent host (one that needs a side-by-side
-`.dll`); pass `--host <path-to-single-file-yenrun>` to pack from another build.
-
-`pack --fuel N --max-memory-mib N` bakes resource defaults into the executable:
+`--fuel N --max-memory-mib N` bakes resource defaults into the executable:
 
 ```sh
-yenrun pack loop.wasm -o loop.exe --fuel 4000000000 --max-memory-mib 128
+yenrun build loop.wasm -o loop.exe --fuel 4000000000 --max-memory-mib 128
 ./loop.exe   # runs with the baked defaults, no environment needed
 ```
 
@@ -83,6 +96,25 @@ baked values, which override the built-in defaults (1000000 fuel, 64 MiB).
 
 `yenrun info <file>` reports whether a file carries an embedded module, its size,
 and any baked resource defaults.
+
+## Release artifacts and cross-platform hosts
+
+`python scripts/publish.py` builds single-file self-contained hosts for all four
+targets into `artifacts/hosts/<rid>/` and creates per-platform release bundles
+in `artifacts/release/`:
+
+- `yenrun-win-x64.zip`;
+- `yenrun-linux-x64.tar.gz`;
+- `yenrun-osx-x64.tar.gz`;
+- `yenrun-osx-arm64.tar.gz`;
+- `SHA256SUMS.txt`.
+
+Each bundle contains the `yenrun` CLI for that platform, `LICENSE`, `README.md`,
+and `hosts/win-x64`, `hosts/linux-x64`, `hosts/osx-x64`, and `hosts/osx-arm64`.
+Thus the Windows bundle can build Linux and macOS executables, the Linux bundle
+can build Windows and macOS executables, and the macOS bundle can build Windows
+and Linux executables. The generated hosts use the .NET single-file
+self-contained runtime; they do not require .NET on the target machine.
 
 ## Payload format
 

@@ -1,0 +1,49 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: dotnet restore Yenrun.sln
+      - run: dotnet build Yenrun.sln -c Release --no-restore -warnaserror
+      - run: dotnet test Yenrun.sln -c Release --no-build
+      - name: Build all target hosts and platform bundles
+        run: python scripts/publish.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: yenrun-release
+          path: artifacts/release/*
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: package
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: yenrun-release
+          path: release
+      - name: Publish release with platform archives
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          REPOSITORY: ${{ github.repository }}
+        run: gh release create "$TAG" release/* --repo "$REPOSITORY" --verify-tag --generate-notes --title "Yenrun $TAG"
