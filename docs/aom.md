@@ -20,6 +20,10 @@ current linear-memory allocation behavior and remain compatible.
 - A module opts in by importing functions from `"aom"`. A Yenscript program can
   use the ordinary `.ysp` package in `examples/aom/aom.ysp`; no compiler or build
   change is required. Yenrun already registers the host imports.
+- The AOM manifests are embedded in the Yenrun executable. Extract one with
+  `yenrun package aom` (or `yenrun package aom-auto -o aom-auto.ysp`), then use
+  it like any ordinary `.ysp` package. `yenrun package` lists the available
+  embedded manifests.
 - Yenscript files that start with `@AutomaticOwnershipManagment;` automatically
   manage ordinary `string` and `table<T>` values without importing AOM. Native
   types marked `@managed` use compiler-generated AOM ownership through the

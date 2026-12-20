@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Text;
 using Yenrun.Core;
 
 namespace Yenrun.Cli;
@@ -18,6 +19,7 @@ Usage:
   yenrun build <rid> <program.wasm> ...
   yenrun pack <program.wasm> ... (alias for build)
   yenrun info <file.wasm | packed-executable>
+  yenrun package [<name>] [-o <output>]
   yenrun --version
   yenrun --help
 
@@ -34,6 +36,10 @@ pack  append the wasm module to a host executable so the result runs the module
       environment, which override the baked values, defaulting to 1000000
       and 64 when neither is set.
 info  print whether a file carries an embedded module and its size.
+package list embedded package manifests or write one (aom, aom-auto) to disk.
+      `yenrun package aom` creates aom.ysp in the current directory; use it
+      with `using package "aom.ysp" as aom;`. The AOM runtime itself is hosted
+      by Yenrun and requires no external library.
 """;
 
     public static int Main(string[] args)
@@ -79,6 +85,7 @@ info  print whether a file carries an embedded module and its size.
             "run" => RunModule(args[1..]),
             "build" or "pack" => BuildModule(args[1..]),
             "info" => ShowInfo(args[1..]),
+            "package" or "packages" => PackageCommand(args[1..]),
             _ => UnknownCommand(args[0])
         };
     }
@@ -268,6 +275,51 @@ info  print whether a file carries an embedded module and its size.
         if (packed.MaxMemoryMiB > 0)
             Console.WriteLine("baked max memory: " + packed.MaxMemoryMiB + " MiB");
 
+        return 0;
+    }
+
+    private static int PackageCommand(string[] args)
+    {
+        string? name = null;
+        string? output = null;
+
+        for (var index = 0; index < args.Length; index++)
+        {
+            switch (args[index])
+            {
+                case "-o" or "--out":
+                    output = NextValue(args, ref index);
+                    break;
+                default:
+                    if (args[index].StartsWith('-'))
+                        throw new ArgumentException("unknown option '" + args[index] + "'");
+                    if (name is not null)
+                        throw new ArgumentException("package accepts at most one package name");
+                    name = args[index];
+                    break;
+            }
+        }
+
+        if (name is null)
+        {
+            Console.WriteLine("embedded packages: " + string.Join(", ", BuiltinPackages.names));
+            return 0;
+        }
+
+        var content = BuiltinPackages.tryRead(name);
+        if (content is null)
+            throw new ArgumentException(
+                "unknown embedded package '" + name + "'; available: " + string.Join(", ", BuiltinPackages.names));
+
+        if (output == "-")
+        {
+            Console.Write(content.Value);
+            return 0;
+        }
+
+        var fullOutput = Path.GetFullPath(output ?? name + ".ysp");
+        File.WriteAllText(fullOutput, content.Value, new UTF8Encoding(false));
+        Console.WriteLine("wrote " + fullOutput);
         return 0;
     }
 

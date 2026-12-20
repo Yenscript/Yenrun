@@ -168,7 +168,18 @@ Yenrun also provides **AOM**, an optional host-side object manager. AOM is
 **opt-in**: a module that does not import `aom.*` uses the ordinary Yenscript
 linear-memory allocator, and Yenrun does not automatically convert its strings,
 tables, or allocations. To use AOM, import the `aom` package explicitly and
-follow its ownership rules.
+follow its ownership rules. The package manifests are embedded in the Yenrun
+executable:
+
+```sh
+yenrun package aom            # writes aom.ysp
+yenrun package aom-auto -o aom-auto.ysp
+yenrun package                # lists embedded package manifests
+```
+
+Then compile with `using package "aom.ysp" as aom;` (or use
+`yenrun package aom -o -` to print the manifest). The runtime ABI is hosted by
+Yenrun itself; no extra shared library is needed.
 
 Yenscript modules can opt into compiler-generated ownership with
 `@AutomaticOwnershipManagment;`. Ordinary strings and tables are managed without
@@ -187,8 +198,8 @@ use `AomSession`.
 The ABI is exposed through `aom.*` imports and does not require Yenscript
 language or compiler changes. Legacy modules do not import it and run unchanged.
 See [docs/aom.md](docs/aom.md) for the quick-start checklist, ABI, ownership
-rules, limitations, and tests. A
-Yenscript package using the ABI is in `examples/aom/aom.ysp`; its test module is
+rules, limitations, and tests. Copies of the embedded manifests remain in
+`examples/aom/aom.ysp` and `examples/aom/aom-auto.ysp`; the test module is
 compiled from `examples/aom/main.ys`.
 
 ## Tests
