@@ -151,6 +151,13 @@ to instantiate with a missing-import error. Memory and fuel limits are enforced
 by the store; a trap or out-of-fuel condition is reported on stderr with exit
 code `1` and the instance is not reused.
 
+For fixture compatibility Yenrun also provides optional host-module imports:
+`host.add(a: i32, b: i32) -> i32`, `host.identity(value: i32) -> i32`,
+`host.record(ptr: i32, len: i32) -> ()`, and the `host.counter_*` functions
+(`counter_create`, `counter_default`, `counter_get`, `counter_set`,
+`counter_add`). They are only linked when a module imports them; `host.record`
+decodes the UTF-8 string and prints `record: <text>` to stdout.
+
 `run` accepts program arguments after `--`; the `operating_system` package can use
 `os:args()` and `os:exit(code)`. Packed executables pass command-line arguments to
 the embedded module, and `os:exit` terminates with the requested process code.

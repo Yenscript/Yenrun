@@ -231,6 +231,38 @@ module Runtime =
 
         linker.DefineFunction("env", "os_exit", Action<int>(fun code -> Environment.Exit(code)))
 
+    /// Small host API used by the Yenscript external-package fixtures. These
+    /// imports live in the separate "host" module and are optional: modules that
+    /// do not import them are unaffected.
+    let internal defineHostCompat (linker: Linker) (stdout: TextWriter) =
+        let counters = System.Collections.Generic.Dictionary<int, int>()
+        counters.[1] <- 0
+
+        linker.DefineFunction("host", "add", Func<int, int, int>(fun left right -> left + right))
+        linker.DefineFunction("host", "identity", Func<int, int>(fun value -> value))
+
+        linker.DefineFunction(
+            "host",
+            "record",
+            CallerAction<int, int>(fun caller ptr len ->
+                let text = readHostString caller ptr len
+                stdout.WriteLine("record: " + text))
+        )
+
+        linker.DefineFunction("host", "counter_create", Func<int>(fun () -> 1))
+        linker.DefineFunction("host", "counter_default", Func<int>(fun () -> 1))
+        linker.DefineFunction("host", "counter_get", Func<int, int>(fun handle -> counters.[handle]))
+        linker.DefineFunction("host", "counter_set", Action<int, int>(fun handle value -> counters.[handle] <- value))
+
+        linker.DefineFunction(
+            "host",
+            "counter_add",
+            Func<int, int, int>(fun handle amount ->
+                let next = counters.[handle] + amount
+                counters.[handle] <- next
+                next)
+        )
+
     /// Runs one module with host console imports and resource limits.
     /// Returns None on success or Some(error message) on failure.
     let private runWithOption
@@ -272,6 +304,7 @@ module Runtime =
                 defineConsoleColors linker stdout
                 defineRandomBits linker
                 defineOs linker args
+                defineHostCompat linker stdout
                 let aomHeap = AomHeap(1_000_000)
                 let aomMemory = ref None
                 AomHost.defineImports linker aomHeap aomMemory
