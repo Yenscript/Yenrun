@@ -23,6 +23,9 @@ WebAssembly modules.
   `env.console_write` for newline-free output and `env.console_control` for
   terminal size/TTY queries, key polling, flush, raw/echo control hooks, and
   ANSI capability reporting.
+- The Yenrun test suite includes a 1000-frame Yen3D software-render fixture
+  running under a 64 MiB memory ceiling to guard long-running managed record
+  and table workloads.
 
 ## Yenscript integration
 

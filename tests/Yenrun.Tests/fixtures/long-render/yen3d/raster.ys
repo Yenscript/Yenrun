@@ -1,0 +1,104 @@
+// Yen3D — растеризатор: framebuffer, проекция, z-буфер, fillTri, шейдинг.
+using package system;
+from system import *;
+using package math;
+using module "linalg.ys" as la;
+from la import *;
+
+record Framebuffer {
+    w: int;
+    h: int;
+    chars: table<string>;
+    colors: table<int>;
+    depth: table<float>;
+}
+record ScreenVert { x: float; y: float; z: float; ok: bool; }
+
+fn fbCreate(w: int, h: int): Framebuffer {
+    const chars: table<string> = {};
+    const colors: table<int> = {};
+    const depth: table<float> = {};
+    chars:Resize(w * h);
+    colors:Resize(w * h);
+    depth:Resize(w * h);
+    const fb: Framebuffer = Framebuffer { w: w, h: h, chars: chars, colors: colors, depth: depth };
+    fbClear(fb);
+    return fb;
+}
+fn fbClear(fb: Framebuffer) {
+    const ch: table<string> = fb.chars;
+    const co: table<int> = fb.colors;
+    const de: table<float> = fb.depth;
+    for (var i: int = 0; i < ch.Length; i++) {
+        ch:Set(i, " ");
+        co:Set(i, 0);
+        de:Set(i, 1000000000.0);
+    }
+}
+
+fn project(vp: Mat4, p: Vec3, w: int, h: int): ScreenVert {
+    const c: Vec4 = m4transform(vp, p);
+    if (c.w <= 0.0) {
+        return ScreenVert { x: 0.0, y: 0.0, z: 0.0, ok: false };
+    }
+    const nx: float = c.x / c.w;
+    const ny: float = c.y / c.w;
+    const fw: float = convert:intToFloat(w - 1);
+    const fh: float = convert:intToFloat(h - 1);
+    return ScreenVert {
+        x: (nx * 0.5 + 0.5) * fw,
+        y: (1.0 - (ny * 0.5 + 0.5)) * fh,
+        z: c.w,
+        ok: true
+    };
+}
+
+fn edge(ax: float, ay: float, bx: float, by: float, px: float, py: float): float {
+    return (bx - ax) * (py - ay) - (by - ay) * (px - ax);
+}
+
+fn fillTri(fb: Framebuffer, p0: ScreenVert, p1: ScreenVert, p2: ScreenVert, ch: string, color: int) {
+    if (!p0.ok || !p1.ok || !p2.ok) { return; }
+    if (p0.x != p0.x || p1.x != p1.x || p2.x != p2.x) { return; }
+    if (p0.y != p0.y || p1.y != p1.y || p2.y != p2.y) { return; }
+    const area: float = edge(p0.x, p0.y, p1.x, p1.y, p2.x, p2.y);
+    if (area == 0.0) { return; }
+
+    const de: table<float> = fb.depth;
+    const chars: table<string> = fb.chars;
+    const colors: table<int> = fb.colors;
+    const fw: float = convert:intToFloat(fb.w - 1);
+    const fh: float = convert:intToFloat(fb.h - 1);
+
+    const minx: int = convert:floatToInt(math:floor(math:fmin(math:fmax(math:fmin(p0.x, math:fmin(p1.x, p2.x)), 0.0), fw)));
+    const maxx: int = convert:floatToInt(math:floor(math:fmin(math:fmax(math:fmax(p0.x, math:fmax(p1.x, p2.x)), 0.0), fw)));
+    const miny: int = convert:floatToInt(math:floor(math:fmin(math:fmax(math:fmin(p0.y, math:fmin(p1.y, p2.y)), 0.0), fh)));
+    const maxy: int = convert:floatToInt(math:floor(math:fmin(math:fmax(math:fmax(p0.y, math:fmax(p1.y, p2.y)), 0.0), fh)));
+
+    for (var y: int = miny; y <= maxy; y++) {
+        for (var x: int = minx; x <= maxx; x++) {
+            const px: float = convert:intToFloat(x) + 0.5;
+            const py: float = convert:intToFloat(y) + 0.5;
+            const w0: float = edge(p1.x, p1.y, p2.x, p2.y, px, py) / area;
+            const w1: float = edge(p2.x, p2.y, p0.x, p0.y, px, py) / area;
+            const w2: float = edge(p0.x, p0.y, p1.x, p1.y, px, py) / area;
+            if (w0 >= 0.0 && w1 >= 0.0 && w2 >= 0.0) {
+                const depth: float = w0 * p0.z + w1 * p1.z + w2 * p2.z;
+                const idx: int = y * fb.w + x;
+                if (depth < de:Get(idx)) {
+                    de:Set(idx, depth);
+                    chars:Set(idx, ch);
+                    colors:Set(idx, color);
+                }
+            }
+        }
+    }
+}
+
+fn shadeChar(i: int): string {
+    const ramp: string = " .:-=+*#%@";
+    var idx: int = i;
+    if (idx < 0) { idx = 0; }
+    if (idx > 9) { idx = 9; }
+    return strings:sliceBytes(ramp, idx, 1);
+}

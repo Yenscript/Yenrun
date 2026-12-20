@@ -1,0 +1,44 @@
+﻿@AutomaticOwnershipManagment;
+using package system;
+from system import *;
+using package math;
+using module "yen3d/linalg.ys" as la;
+from la import *;
+using module "yen3d/mesh.ys" as me;
+from me import *;
+using module "yen3d/camera.ys" as ca;
+from ca import *;
+using module "yen3d/raster.ys" as ra;
+from ra import *;
+
+fn main() {
+    const fb: Framebuffer = fbCreate(80, 24);
+    const mesh: Mesh = meshTorus(0.6, 1.6, 12, 24);
+    const cam: Camera = cameraDefault(80.0 / 24.0);
+    const vp: Mat4 = m4mul(camProj(cam), camView(cam));
+    const light: Vec3 = v3norm(v3(0.5, 1.0, 0.8));
+
+    var ax: float = 0.0;
+    for (var f: int = 0; f < 1000; f++) {
+        fbClear(fb);
+        const model: Mat4 = m4rotateX(ax);
+        const tris: table<Triangle> = mesh.tris;
+        for (var t: int = 0; t < tris.Length; t++) {
+            const tr: Triangle = tris:Get(t);
+            const wa: Vec3 = v4to3(m4transform(model, tr.a));
+            const wb: Vec3 = v4to3(m4transform(model, tr.b));
+            const wc: Vec3 = v4to3(m4transform(model, tr.c));
+            const n: Vec3 = v3norm(v3cross(v3sub(wb, wa), v3sub(wc, wa)));
+            const inten: float = math:fabs(v3dot(n, light));
+            const raw: int = convert:floatToInt(inten * 9.0);
+            const shade: int = if (raw < 0) 0 else (if (raw > 9) 9 else raw);
+            const pa: ScreenVert = project(vp, wa, 80, 24);
+            const pb: ScreenVert = project(vp, wb, 80, 24);
+            const pc: ScreenVert = project(vp, wc, 80, 24);
+            fillTri(fb, pa, pb, pc, "*", 208);
+        }
+        ax = ax + 0.05;
+    }
+    console:print("ok render");
+}
+

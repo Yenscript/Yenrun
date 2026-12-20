@@ -1,0 +1,86 @@
+// Yen3D — меши: треугольники и примитивы.
+using package system;
+from system import *;
+using package math;
+using module "linalg.ys" as la;
+from la import *;
+
+record Triangle { a: Vec3; b: Vec3; c: Vec3; }
+record Mesh { tris: table<Triangle>; }
+
+fn tri(a: Vec3, b: Vec3, c: Vec3): Triangle {
+    return Triangle { a: a, b: b, c: c };
+}
+fn meshFrom(tris: table<Triangle>): Mesh {
+    return Mesh { tris: tris };
+}
+
+fn meshCube(): Mesh {
+    const p0: Vec3 = v3(-1.0, -1.0, -1.0);
+    const p1: Vec3 = v3( 1.0, -1.0, -1.0);
+    const p2: Vec3 = v3( 1.0,  1.0, -1.0);
+    const p3: Vec3 = v3(-1.0,  1.0, -1.0);
+    const p4: Vec3 = v3(-1.0, -1.0,  1.0);
+    const p5: Vec3 = v3( 1.0, -1.0,  1.0);
+    const p6: Vec3 = v3( 1.0,  1.0,  1.0);
+    const p7: Vec3 = v3(-1.0,  1.0,  1.0);
+    const t: table<Triangle> = {
+        tri(p4, p5, p6), tri(p4, p6, p7),
+        tri(p1, p0, p3), tri(p1, p3, p2),
+        tri(p0, p4, p7), tri(p0, p7, p3),
+        tri(p5, p1, p2), tri(p5, p2, p6),
+        tri(p3, p7, p6), tri(p3, p6, p2),
+        tri(p0, p1, p5), tri(p0, p5, p4)
+    };
+    return Mesh { tris: t };
+}
+
+fn meshPlane(s: float): Mesh {
+    const a: Vec3 = v3(-s, 0.0, -s);
+    const b: Vec3 = v3( s, 0.0, -s);
+    const c: Vec3 = v3( s, 0.0,  s);
+    const d: Vec3 = v3(-s, 0.0,  s);
+    const t: table<Triangle> = { tri(a, b, c), tri(a, c, d) };
+    return Mesh { tris: t };
+}
+
+fn meshPyramid(): Mesh {
+    const ap: Vec3 = v3(0.0, 1.0, 0.0);
+    const b0: Vec3 = v3(-1.0, -1.0, -1.0);
+    const b1: Vec3 = v3( 1.0, -1.0, -1.0);
+    const b2: Vec3 = v3( 1.0, -1.0,  1.0);
+    const b3: Vec3 = v3(-1.0, -1.0,  1.0);
+    const t: table<Triangle> = {
+        tri(ap, b0, b1), tri(ap, b1, b2), tri(ap, b2, b3), tri(ap, b3, b0),
+        tri(b0, b2, b1), tri(b0, b3, b2)
+    };
+    return Mesh { tris: t };
+}
+
+fn meshTorus(r1: float, r2: float, segU: int, segV: int): Mesh {
+    const pts: table<Vec3> = {};
+    const rows: int = segU + 1;
+    const cols: int = segV + 1;
+    for (var i: int = 0; i < rows; i++) {
+        const u: float = 6.283185 * convert:intToFloat(i) / convert:intToFloat(segU);
+        const cu: float = math:cos(u);
+        const su: float = math:sin(u);
+        const cx: float = r2 + r1 * cu;
+        for (var j: int = 0; j < cols; j++) {
+            const v: float = 6.283185 * convert:intToFloat(j) / convert:intToFloat(segV);
+            pts:Append(v3(cx * math:cos(v), r1 * su, cx * math:sin(v)));
+        }
+    }
+    const tris: table<Triangle> = {};
+    for (var i: int = 0; i < segU; i++) {
+        for (var j: int = 0; j < segV; j++) {
+            const a: int = i * cols + j;
+            const b: int = (i + 1) * cols + j;
+            const c: int = (i + 1) * cols + (j + 1);
+            const d: int = i * cols + (j + 1);
+            tris:Append(tri(pts:Get(a), pts:Get(b), pts:Get(c)));
+            tris:Append(tri(pts:Get(a), pts:Get(c), pts:Get(d)));
+        }
+    }
+    return Mesh { tris: tris };
+}

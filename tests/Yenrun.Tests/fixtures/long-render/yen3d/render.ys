@@ -1,0 +1,30 @@
+// Yen3D — ANSI-present: 256 цветов, очистка экрана, курсор домой. Построчно.
+using package system;
+from system import *;
+using module "raster.ys" as ra;
+from ra import *;
+
+fn ansiEsc(): string {
+    return strings:fromBytes({27, 91});
+}
+fn present(fb: Framebuffer) {
+    const esc: string = ansiEsc();
+    const chars: table<string> = fb.chars;
+    const colors: table<int> = fb.colors;
+    console:print(esc + "2J" + esc + "H");
+    for (var y: int = 0; y < fb.h; y++) {
+        var row: string = "";
+        var prev: int = -1;
+        for (var x: int = 0; x < fb.w; x++) {
+            const idx: int = y * fb.w + x;
+            const c: int = colors:Get(idx);
+            if (c != prev) {
+                row += esc + "38;5;" + convert:intToString(c) + "m";
+                prev = c;
+            }
+            row += chars:Get(idx);
+        }
+        row += esc + "0m";
+        console:print(row);
+    }
+}

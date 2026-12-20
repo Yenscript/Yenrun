@@ -1,0 +1,117 @@
+// Yen3D — публичный фасад движка.
+using package system;
+from system import *;
+using package math;
+using module "linalg.ys" as la;
+from la import *;
+using module "mesh.ys" as me;
+from me import *;
+using module "camera.ys" as ca;
+from ca import *;
+using module "raster.ys" as ra;
+from ra import *;
+using module "render.ys" as re;
+from re import *;
+using module "scene.ys" as sc;
+from sc import *;
+
+record Engine {
+    fb: Framebuffer;
+    scene: table<Object>;
+    cam: table<Camera>;
+    light: table<Vec3>;
+    palette: table<int>;
+}
+
+fn engineCreate(w: int, h: int): Engine {
+    const fb: Framebuffer = fbCreate(w, h);
+    const scene: table<Object> = {};
+    const aspect: float = convert:intToFloat(w) / convert:intToFloat(h);
+    const cam: table<Camera> = { cameraDefault(aspect) };
+    const light: table<Vec3> = { v3norm(v3(0.5, 1.0, 0.8)) };
+    const palette: table<int> = {};
+    return Engine { fb: fb, scene: scene, cam: cam, light: light, palette: palette };
+}
+fn engineAdd(engine: Engine, mesh: Mesh, position: Vec3, color: int) {
+    const s: table<Object> = engine.scene;
+    s:Append(objectNew(mesh, position, color));
+}
+fn engineAddCube(engine: Engine, position: Vec3, color: int) {
+    engineAdd(engine, meshCube(), position, color);
+}
+fn engineSetCamera(engine: Engine, eye: Vec3, target: Vec3, fov: float) {
+    const cams: table<Camera> = engine.cam;
+    const aspect: float = convert:intToFloat(engine.fb.w) / convert:intToFloat(engine.fb.h);
+    cams:Set(0, Camera {
+        eye: eye,
+        target: target,
+        up: v3(0.0, 1.0, 0.0),
+        fov: fov,
+        aspect: aspect,
+        near: 0.1,
+        far: 100.0
+    });
+}
+fn engineSetLight(engine: Engine, dir: Vec3) {
+    const l: table<Vec3> = engine.light;
+    l:Set(0, v3norm(dir));
+}
+fn engineSetPalette(engine: Engine, pal: table<int>) {
+    const p: table<int> = engine.palette;
+    p:Resize(pal.Length);
+    for (var i: int = 0; i < pal.Length; i++) {
+        p:Set(i, pal:Get(i));
+    }
+}
+fn engineSetRotation(engine: Engine, index: int, rot: Vec3) {
+    const s: table<Object> = engine.scene;
+    const o: Object = s:Get(index);
+    s:Set(index, Object {
+        mesh: o.mesh,
+        position: o.position,
+        rotation: rot,
+        scale: o.scale,
+        color: o.color
+    });
+}
+fn engineClearScene(engine: Engine) {
+    const s: table<Object> = engine.scene;
+    s:Resize(0);
+}
+fn engineRender(engine: Engine) {
+    fbClear(engine.fb);
+    const cams: table<Camera> = engine.cam;
+    const cam: Camera = cams:Get(0);
+    const vp: Mat4 = m4mul(camProj(cam), camView(cam));
+    const lights: table<Vec3> = engine.light;
+    const light: Vec3 = lights:Get(0);
+    const objs: table<Object> = engine.scene;
+    const pal: table<int> = engine.palette;
+
+    for (var i: int = 0; i < objs.Length; i++) {
+        const o: Object = objs:Get(i);
+        const model: Mat4 = objModel(o);
+        const tris: table<Triangle> = o.mesh.tris;
+        for (var t: int = 0; t < tris.Length; t++) {
+            const tr: Triangle = tris:Get(t);
+            const wa: Vec3 = v4to3(m4transform(model, tr.a));
+            const wb: Vec3 = v4to3(m4transform(model, tr.b));
+            const wc: Vec3 = v4to3(m4transform(model, tr.c));
+            const n: Vec3 = v3norm(v3cross(v3sub(wb, wa), v3sub(wc, wa)));
+            const inten: float = math:fabs(v3dot(n, light));
+            const raw: int = convert:floatToInt(inten * 9.0);
+            const shade: int = if (raw < 0) 0 else (if (raw > 9) 9 else raw);
+            const ch: string = shadeChar(shade);
+            var color: int = o.color;
+            if (pal.Length > 0) {
+                const ci: int = shade * (pal.Length - 1) / 9;
+                color = pal:Get(ci);
+            }
+            const pa: ScreenVert = project(vp, wa, engine.fb.w, engine.fb.h);
+            const pb: ScreenVert = project(vp, wb, engine.fb.w, engine.fb.h);
+            const pc: ScreenVert = project(vp, wc, engine.fb.w, engine.fb.h);
+            fillTri(engine.fb, pa, pb, pc, ch, color);
+        }
+    }
+    present(engine.fb);
+}

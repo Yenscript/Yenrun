@@ -85,4 +85,20 @@ public sealed class RuntimeTests
         Assert.Equal("churn-ok" + Environment.NewLine, stdout.ToString());
         Assert.Equal("", stderr.ToString());
     }
+
+    [Fact]
+    public void CompletesThousandFrameRenderUnderMemoryCeiling()
+    {
+        var stdout = new StringWriter();
+        var stderr = new StringWriter();
+        var error = Runtime.runWith(
+            File.ReadAllBytes(Fixture(Path.Combine("long-render", "long-render.wasm"))),
+            20_000_000_000,
+            64,
+            stdout,
+            stderr);
+        Assert.Null(error);
+        Assert.Equal("ok render" + Environment.NewLine, stdout.ToString());
+        Assert.Equal("", stderr.ToString());
+    }
 }

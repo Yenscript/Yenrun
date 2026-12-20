@@ -1,0 +1,32 @@
+// Yen3D — камера: view/projection.
+using package math;
+using module "linalg.ys" as la;
+from la import *;
+
+record Camera {
+    eye: Vec3;
+    target: Vec3;
+    up: Vec3;
+    fov: float;
+    aspect: float;
+    near: float;
+    far: float;
+}
+
+fn cameraDefault(aspect: float): Camera {
+    return Camera {
+        eye: v3(3.0, 3.0, 3.0),
+        target: v3(0.0, 0.0, 0.0),
+        up: v3(0.0, 1.0, 0.0),
+        fov: math:pi() / 3.0,
+        aspect: aspect,
+        near: 0.1,
+        far: 100.0
+    };
+}
+fn camView(cam: Camera): Mat4 {
+    return m4lookAt(cam.eye, cam.target, cam.up);
+}
+fn camProj(cam: Camera): Mat4 {
+    return m4perspective(cam.fov, cam.aspect, cam.near, cam.far);
+}

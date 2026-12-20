@@ -1,0 +1,31 @@
+// Yen3D — сцена: объект (TRS + цвет), model-матрица.
+using module "linalg.ys" as la;
+from la import *;
+using module "mesh.ys" as me;
+from me import *;
+
+record Object {
+    mesh: Mesh;
+    position: Vec3;
+    rotation: Vec3;
+    scale: float;
+    color: int;
+}
+
+fn objectNew(mesh: Mesh, position: Vec3, color: int): Object {
+    return Object {
+        mesh: mesh,
+        position: position,
+        rotation: v3(0.0, 0.0, 0.0),
+        scale: 1.0,
+        color: color
+    };
+}
+fn objModel(o: Object): Mat4 {
+    const t: Mat4 = m4translate(o.position.x, o.position.y, o.position.z);
+    const rx: Mat4 = m4rotateX(o.rotation.x);
+    const ry: Mat4 = m4rotateY(o.rotation.y);
+    const rz: Mat4 = m4rotateZ(o.rotation.z);
+    const s: Mat4 = m4scale(o.scale);
+    return m4mul(t, m4mul(ry, m4mul(rx, m4mul(rz, s))));
+}
