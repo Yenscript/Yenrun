@@ -58,6 +58,96 @@ module Runtime =
 
         linker.DefineFunction("env", "console_read", callback)
 
+    let internal defineConsoleWrite (linker: Linker) (stdout: TextWriter) =
+        let callback =
+            CallerAction<int, int>(fun caller ptr len ->
+                let text = readHostString caller ptr len
+                stdout.Write(text))
+
+        linker.DefineFunction("env", "console_write", callback)
+
+    let internal defineConsoleControl (linker: Linker) (stdin: TextReader) (stdout: TextWriter) =
+        let readKey () =
+            try
+                if Console.IsInputRedirected then
+                    -1
+                else
+                    let key = Console.ReadKey(true)
+
+                    if int key.KeyChar <> 0 then
+                        int key.KeyChar
+                    else
+                        int key.Key
+            with _ -> -1
+
+        let pollKey () =
+            try
+                if Console.IsInputRedirected || not Console.KeyAvailable then
+                    -1
+                else
+                    readKey ()
+            with _ -> -1
+
+        let waitKey (timeoutMs: int) =
+            if Console.IsInputRedirected then
+                -1
+            else
+                let watch = Stopwatch.StartNew()
+
+                let rec wait () =
+                    let key = pollKey ()
+
+                    if key <> -1 then
+                        key
+                    elif timeoutMs > 0 && watch.ElapsedMilliseconds < int64 timeoutMs then
+                        Thread.Sleep(10)
+                        wait ()
+                    else
+                        -1
+
+                wait ()
+
+        let callback =
+            Func<int, int, int>(fun command argument ->
+                match command with
+                | 0 ->
+                    try
+                        if Console.IsOutputRedirected then 80 else Console.WindowWidth
+                    with _ -> 80
+                | 1 ->
+                    try
+                        if Console.IsOutputRedirected then 24 else Console.WindowHeight
+                    with _ -> 24
+                | 2 ->
+                    if Console.IsInputRedirected || Console.IsOutputRedirected then
+                        0
+                    else
+                        1
+                | 3 -> waitKey argument
+                | 4 -> pollKey ()
+                | 5 ->
+                    try
+                        stdin.Read()
+                    with _ -> -1
+                | 6 ->
+                    try
+                        if Console.IsInputRedirected && stdin.Peek() = -1 then 1 else 0
+                    with _ -> 1
+                | 7 -> 0
+                | 8 -> 0
+                | 9 ->
+                    stdout.Flush()
+                    0
+                | 10 -> 0
+                | 11 ->
+                    if Console.IsOutputRedirected then
+                        0
+                    else
+                        1
+                | _ -> 0)
+
+        linker.DefineFunction("env", "console_control", callback)
+
     let internal readConsoleLine () =
         match Console.In.ReadLine() with
         | null -> ""
@@ -300,6 +390,8 @@ module Runtime =
                 defineConsole store linker "console_warning" (fun text -> stderr.WriteLine("warning: " + text))
                 defineConsole store linker "console_error" (fun text -> stderr.WriteLine("error: " + text))
                 defineConsoleRead linker readConsoleLine
+                defineConsoleWrite linker stdout
+                defineConsoleControl linker Console.In stdout
                 defineConsoleBeep linker
                 defineConsoleColors linker stdout
                 defineRandomBits linker

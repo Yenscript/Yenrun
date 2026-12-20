@@ -132,7 +132,9 @@ A module must:
 
 - import `env.console_print`, `env.console_warning`, `env.console_error` as
   `(i32 ptr, i32 byteLength) -> ()`, `env.console_read` as
-  `(i32 ptr, i32 capacity) -> i32`, and `env.console_beep` as
+  `(i32 ptr, i32 capacity) -> i32`, `env.console_write` as
+  `(i32 ptr, i32 byteLength) -> ()`, `env.console_control(command: i32, argument: i32) -> i32`,
+  and `env.console_beep` as
   `(i32 milliseconds, i32 frequency) -> ()`, the color getters/setters
   `env.console_get_background_color`, `env.console_set_background_color`,
   `env.console_get_text_color`, `env.console_set_text_color`, and
