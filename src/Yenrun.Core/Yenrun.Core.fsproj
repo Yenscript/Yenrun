@@ -5,11 +5,8 @@
   <ItemGroup>
     <PackageReference Include="Wasmtime" Version="50.0.1" />
     <Compile Include="Payload.fs" />
-    <Compile Include="BuiltinPackages.fs" />
     <Compile Include="Aom.fs" />
     <Compile Include="Runtime.fs" />
     <Compile Include="AomSession.fs" />
-    <EmbeddedResource Include="..\..\examples\aom\aom.ysp" LogicalName="Yenrun.Core.Packages.aom.ysp" />
-    <EmbeddedResource Include="..\..\examples\aom\aom-auto.ysp" LogicalName="Yenrun.Core.Packages.aom-auto.ysp" />
   </ItemGroup>
 </Project>

@@ -1,10 +1,8 @@
 @AutomaticOwnershipManagment;
-using package "aom-auto.ysp" as aom;
-from aom import *;
 
 export fn makePair(): AomHandle {
-    var root: AomHandle = aom:newObject();
-    var child: AomHandle = aom:newObject();
+    const root: AomHandle = aom:newObject();
+    const child: AomHandle = aom:newObject();
     aom:setField(root, 0, child);
     return root;
 }

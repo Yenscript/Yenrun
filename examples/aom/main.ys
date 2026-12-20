@@ -1,9 +1,6 @@
-using package "aom.ysp" as aom;
-from aom import *;
-
 export fn makeCycle(): int {
-    var first: int = aom:newObject();
-    var second: int = aom:newChildWithWeak(first, 0, first, 0);
+    const first: int = aom:newObject();
+    const second: int = aom:newChildWithWeak(first, 0, first, 0);
     return first;
 }
 
@@ -12,9 +9,9 @@ export fn makeGreeting(): int {
 }
 
 export fn buildTable(): int {
-    var table: int = aom:newArray();
-    var first: int = aom:newObject();
-    var second: int = aom:newObject();
+    const table: int = aom:newArray();
+    const first: int = aom:newObject();
+    const second: int = aom:newObject();
     aom:setField(first, 0, second);
     aom:arrayPush(table, first);
     aom:arrayPush(table, second);
@@ -22,13 +19,13 @@ export fn buildTable(): int {
 }
 
 export fn step(root: int): int {
-    var first: int = aom:newChild(root, 0);
-    var second: int = aom:newChildWithWeak(first, 0, first, 0);
+    const first: int = aom:newChild(root, 0);
+    const second: int = aom:newChildWithWeak(first, 0, first, 0);
     return first;
 }
 
 export fn batchStep(root: int): int {
-    var commands: table<int> = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+    const commands: table<int> = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
     commands:Set(0, 2);
     commands:Set(1, 14);
     commands:Set(2, root);
@@ -39,7 +36,7 @@ export fn batchStep(root: int): int {
     commands:Set(10, -1);
     commands:Set(11, 0);
     commands:Set(12, -1);
-    var executed: int = aom:batch(commands);
+    const executed: int = aom:batch(commands);
     return commands:Get(13);
 }
 

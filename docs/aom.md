@@ -14,20 +14,16 @@ current linear-memory allocation behavior and remain compatible.
 
 **No. AOM is available in Yenrun, but a program opts in explicitly.**
 
-- If a module does not import `aom.*`, it uses the legacy Yenscript
+- If a module does not use the `aom` namespace, it uses the legacy Yenscript
   linear-memory allocator. Yenrun does not intercept `alloc`/`free`, convert the
   module's strings/tables, or apply reference counting to them.
-- A module opts in by importing functions from `"aom"`. A Yenscript program can
-  use the ordinary `.ysp` package in `examples/aom/aom.ysp`; no compiler or build
-  change is required. Yenrun already registers the host imports.
-- The AOM manifests are embedded in the Yenrun executable. Extract one with
-  `yenrun package aom` (or `yenrun package aom-auto -o aom-auto.ysp`), then use
-  it like any ordinary `.ysp` package. `yenrun package` lists the available
-  embedded manifests.
+- `aom` is a built-in namespace in the Yenscript compiler. No `.ysp` package or
+  `using package` declaration is required. Yenrun still provides the host
+  imports when a module actually uses the namespace.
 - Yenscript files that start with `@AutomaticOwnershipManagment;` automatically
-  manage ordinary `string` and `table<T>` values without importing AOM. Native
-  types marked `@managed` use compiler-generated AOM ownership through the
-  optional `examples/aom/aom-auto.ysp` package.
+  manage ordinary `string` and `table<T>` values without importing AOM. The
+  built-in `aom` namespace then exposes `AomHandle` and uses compiler-generated
+  AOM ownership for `@managed` handles.
 - AOM objects are separate host-side objects, not Yenscript `table<T>` or string
   values. Converting between them requires explicit ABI calls.
 - AOM is deterministic reference counting, not a garbage collector. Follow the
@@ -41,8 +37,6 @@ current linear-memory allocation behavior and remain compatible.
 Minimal opt-in module:
 
 ```yenscript
-using package "aom.ysp" as aom;
-
 export fn tick(root: int) {
     aom:newLinkedChildVoid(root, 0, 0, 0);
 }
@@ -86,10 +80,10 @@ which of them are still reachable between exported calls. Safely collecting them
 would require ABI/compiler cooperation (allocation imports and root information),
 which is outside AOM's no-compiler-change scope.
 
-AOM therefore manages a separate host object heap. Modules opt in by importing
-the `aom.*` host functions; existing modules without those imports behave
-exactly as before. A new Yenscript program can use AOM without compiler changes
-through a normal `.ysp` package (see `examples/aom/aom.ysp`).
+AOM therefore manages a separate host object heap. Modules opt in by using the
+built-in `aom` namespace; existing modules without those imports behave exactly
+as before. The compiler emits `aom.*` host imports only when the namespace is
+used.
 
 ## Data model and ownership
 
@@ -258,8 +252,8 @@ the following AOM operations instead of requiring manual `release` calls:
   host or an internal caller.
 
 The operations are compiler ABI support for `@managed` native handles; app code
-normally does not call them directly. The managed AOM package is
-`examples/aom/aom-auto.ysp`, with a small module in `examples/aom/auto.ys`.
+normally does not call them directly. The built-in automatic namespace and
+`AomHandle` are demonstrated by `examples/aom/auto.ys`.
 Automatic ownership is deterministic reference counting with no GC. Strings and
 tables may be nested in tables; tables may also contain `@managed` native
 handles, whose elements are retained and released through the package ownership
@@ -333,8 +327,8 @@ AOM provides host root sets, which are the primitive a host uses to model them:
 - Old WASM modules that do not import `aom` run unchanged through `Runtime.run`
   and `yenrun run`/`pack`. Yenrun registers the AOM host definitions for the
   linker, but modules that do not import `aom.*` never call them and are unaffected.
-- Modules compiled by Yenscript can call the ABI through an ordinary external
-  `.ysp` package (`examples/aom/aom.ysp`). No compiler change is needed.
+- Modules compiled by Yenscript call the ABI through the built-in `aom`
+  namespace; no package manifest or import is needed.
 - Existing Yenscript strings, tables, and JSON values allocated in linear memory
   are **not** managed by AOM and still live until their owner frees them or the
   instance is discarded. Transparently managing those objects would require
@@ -427,7 +421,7 @@ The hot path avoids the main allocations and repeated lookups:
 - batched ABI commands, result forwarding, strings, and Yenscript `table<int>`
   command buffers;
 - long-running Wasm calls with bounded live objects/slots;
-- a Yenscript-compiled module using `examples/aom/aom.ysp` without compiler changes;
+- a Yenscript-compiled module using the built-in `aom` namespace;
 - instance disposal and legacy runner compatibility.
 
 Existing `RuntimeTests` and `PayloadTests` continue to cover the original Yenrun
