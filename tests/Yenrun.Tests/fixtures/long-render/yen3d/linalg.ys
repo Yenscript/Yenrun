@@ -1,5 +1,6 @@
 // Yen3D — линейная алгебра: Vec3/Vec4/Mat4, трансформы, камеры.
 using package math;
+from math import cos, sin, sqrt, tan;
 
 record Vec3 { x: float; y: float; z: float; }
 record Vec4 { x: float; y: float; z: float; w: float; }

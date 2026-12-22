@@ -1,5 +1,6 @@
 // Yen3D — камера: view/projection.
 using package math;
+from math import pi;
 using module "linalg.ys" as la;
 from la import *;
 

@@ -2,6 +2,7 @@
 using package system;
 from system import *;
 using package math;
+from math import floor, fmax, fmin;
 using module "linalg.ys" as la;
 from la import *;
 

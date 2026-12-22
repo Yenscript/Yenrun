@@ -2,6 +2,7 @@
 using package system;
 from system import *;
 using package math;
+from math import fabs;
 using module "yen3d/linalg.ys" as la;
 from la import *;
 using module "yen3d/mesh.ys" as me;
