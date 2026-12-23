@@ -321,6 +321,220 @@ module Runtime =
 
         linker.DefineFunction("env", "os_exit", Action<int>(fun code -> Environment.Exit(code)))
 
+        let fsReadCache = System.Collections.Generic.Dictionary<string, byte array>()
+        let fsListCache = System.Collections.Generic.Dictionary<string, byte array array>()
+
+        let fsFail (operation: string) (error: exn) =
+            raise (TrapException("os.fs." + operation + " failed: " + error.Message))
+
+        let fsClearCaches () =
+            fsReadCache.Clear()
+            fsListCache.Clear()
+
+        let fsReadPath (path: string) =
+            try
+                let data = File.ReadAllBytes(path)
+                fsReadCache.[path] <- data
+                data
+            with error ->
+                fsFail "read" error
+
+        let fsListPath (path: string) =
+            match fsListCache.TryGetValue(path) with
+            | true, entries -> entries
+            | _ ->
+                try
+                    let entries =
+                        DirectoryInfo(path).GetFileSystemInfos()
+                        |> Array.map (fun info -> info.Name)
+                        |> Array.sort
+                        |> Array.map Encoding.UTF8.GetBytes
+
+                    fsListCache.[path] <- entries
+                    entries
+                with error ->
+                    fsFail "listDirectory" error
+
+        let fsWritePath (append: bool) (operation: string) (path: string) (contents: byte array) =
+            try
+                if append then
+                    use stream = File.Open(path, FileMode.Append, FileAccess.Write)
+                    stream.Write(contents, 0, contents.Length)
+                else
+                    File.WriteAllBytes(path, contents)
+            with error ->
+                fsFail operation error
+
+            fsClearCaches ()
+
+        linker.DefineFunction(
+            "env",
+            "os_fs_exists",
+            CallerFunc<int, int, int>(fun caller ptr len ->
+                let path = readHostString caller ptr len
+                if File.Exists(path) || Directory.Exists(path) then 1 else 0)
+        )
+
+        linker.DefineFunction(
+            "env",
+            "os_fs_is_file",
+            CallerFunc<int, int, int>(fun caller ptr len ->
+                let path = readHostString caller ptr len
+                if File.Exists(path) then 1 else 0)
+        )
+
+        linker.DefineFunction(
+            "env",
+            "os_fs_is_dir",
+            CallerFunc<int, int, int>(fun caller ptr len ->
+                let path = readHostString caller ptr len
+                if Directory.Exists(path) then 1 else 0)
+        )
+
+        linker.DefineFunction(
+            "env",
+            "os_fs_read_length",
+            CallerFunc<int, int, int>(fun caller ptr len ->
+                (fsReadPath (readHostString caller ptr len)).Length)
+        )
+
+        linker.DefineFunction(
+            "env",
+            "os_fs_read_byte",
+            CallerFunc<int, int, int, int>(fun caller ptr len position ->
+                let path = readHostString caller ptr len
+
+                if not (fsReadCache.ContainsKey(path)) then
+                    fsReadPath path |> ignore
+
+                let data = fsReadCache.[path]
+
+                if position < 0 || position >= data.Length then
+                    raise (TrapException("Invalid os.fs.read byte index"))
+
+                int data.[position])
+        )
+
+        linker.DefineFunction(
+            "env",
+            "os_fs_write",
+            CallerAction<int, int, int, int>(fun caller ptr len contentPtr contentLen ->
+                let path = readHostString caller ptr len
+                let contents = Encoding.UTF8.GetBytes(readHostString caller contentPtr contentLen)
+                fsWritePath false "write" path contents)
+        )
+
+        linker.DefineFunction(
+            "env",
+            "os_fs_append",
+            CallerAction<int, int, int, int>(fun caller ptr len contentPtr contentLen ->
+                let path = readHostString caller ptr len
+                let contents = Encoding.UTF8.GetBytes(readHostString caller contentPtr contentLen)
+                fsWritePath true "append" path contents)
+        )
+
+        linker.DefineFunction(
+            "env",
+            "os_fs_mkdir",
+            CallerAction<int, int>(fun caller ptr len ->
+                try
+                    Directory.CreateDirectory(readHostString caller ptr len) |> ignore
+                with error ->
+                    fsFail "makeDirectory" error
+
+                fsListCache.Clear())
+        )
+
+        linker.DefineFunction(
+            "env",
+            "os_fs_mkdir_all",
+            CallerAction<int, int>(fun caller ptr len ->
+                try
+                    Directory.CreateDirectory(readHostString caller ptr len) |> ignore
+                with error ->
+                    fsFail "makeDirectoryAll" error
+
+                fsListCache.Clear())
+        )
+
+        linker.DefineFunction(
+            "env",
+            "os_fs_remove_file",
+            CallerAction<int, int>(fun caller ptr len ->
+                try
+                    File.Delete(readHostString caller ptr len)
+                with error ->
+                    fsFail "removeFile" error
+
+                fsClearCaches ())
+        )
+
+        linker.DefineFunction(
+            "env",
+            "os_fs_remove_dir",
+            CallerAction<int, int>(fun caller ptr len ->
+                try
+                    Directory.Delete(readHostString caller ptr len, false)
+                with error ->
+                    fsFail "removeDirectory" error
+
+                fsClearCaches ())
+        )
+
+        linker.DefineFunction(
+            "env",
+            "os_fs_rename",
+            CallerAction<int, int, int, int>(fun caller oldPtr oldLen newPtr newLen ->
+                let oldPath = readHostString caller oldPtr oldLen
+                let newPath = readHostString caller newPtr newLen
+
+                try
+                    if File.Exists(oldPath) then
+                        File.Move(oldPath, newPath)
+                    else
+                        Directory.Move(oldPath, newPath)
+                with error ->
+                    fsFail "rename" error
+
+                fsClearCaches ())
+        )
+
+        linker.DefineFunction(
+            "env",
+            "os_fs_list_count",
+            CallerFunc<int, int, int>(fun caller ptr len ->
+                (fsListPath (readHostString caller ptr len)).Length)
+        )
+
+        linker.DefineFunction(
+            "env",
+            "os_fs_list_length",
+            CallerFunc<int, int, int, int>(fun caller ptr len index ->
+                let entries = fsListPath (readHostString caller ptr len)
+
+                if index < 0 || index >= entries.Length then
+                    raise (TrapException("Invalid os.fs.list index"))
+
+                entries.[index].Length)
+        )
+
+        linker.DefineFunction(
+            "env",
+            "os_fs_list_byte",
+            CallerFunc<int, int, int, int, int>(fun caller ptr len index position ->
+                let entries = fsListPath (readHostString caller ptr len)
+
+                if index < 0 || index >= entries.Length then
+                    raise (TrapException("Invalid os.fs.list index"))
+
+                let entry = entries.[index]
+
+                if position < 0 || position >= entry.Length then
+                    raise (TrapException("Invalid os.fs.list byte index"))
+
+                int entry.[position])
+        )
+
     /// Small host API used by the Yenscript external-package fixtures. These
     /// imports live in the separate "host" module and are optional: modules that
     /// do not import them are unaffected.
