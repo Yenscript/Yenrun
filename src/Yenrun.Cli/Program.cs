@@ -14,7 +14,7 @@ public static class Program
 yenrun - test host for Yenscript WebAssembly modules (MIT)
 
 Usage:
-  yenrun run <program.wasm> [--fuel N] [--max-memory-mib N] [-- program-args...]
+  yenrun run <program.wasm> [--fuel N | --no-fuel] [--signals-traps] [--max-memory-mib N] [-- program-args...]
   yenrun build <program.wasm> [--target <rid>] [-o <output>] [--host <host-executable>] [--fuel N] [--max-memory-mib N]
   yenrun build <rid> <program.wasm> ...
   yenrun pack <program.wasm> ... (alias for build)
@@ -113,6 +113,7 @@ info  print whether a file carries an embedded module and its size.
         var fuel = DefaultFuel;
         var maxMemory = DefaultMaxMemoryMiB;
         var programArgs = new List<string>();
+        var signalsTraps = false;
 
         for (var index = 1; index < args.Length; index++)
         {
@@ -120,6 +121,12 @@ info  print whether a file carries an embedded module and its size.
             {
                 case "--fuel":
                     fuel = ParseLong("--fuel", NextValue(args, ref index));
+                    break;
+                case "--no-fuel":
+                    fuel = -1;
+                    break;
+                case "--signals-traps":
+                    signalsTraps = true;
                     break;
                 case "--max-memory-mib":
                     maxMemory = ParseInt("--max-memory-mib", NextValue(args, ref index));
@@ -133,7 +140,7 @@ info  print whether a file carries an embedded module and its size.
             }
         }
 
-        return Execute(File.ReadAllBytes(file), fuel, maxMemory, programArgs.ToArray());
+        return Execute(File.ReadAllBytes(file), fuel, maxMemory, programArgs.ToArray(), signalsTraps);
     }
 
     private static void PackStage(int number, string name)
@@ -357,9 +364,9 @@ info  print whether a file carries an embedded module and its size.
             "or place hosts/" + target + "/" + executableName + " next to yenrun");
     }
 
-    private static int Execute(byte[] wasm, long fuel, int maxMemoryMiB, string[]? programArgs = null)
+    private static int Execute(byte[] wasm, long fuel, int maxMemoryMiB, string[]? programArgs = null, bool signalsTraps = false)
     {
-        var error = Runtime.runArgs(wasm, fuel, maxMemoryMiB, programArgs ?? []);
+        var error = Runtime.runArgsWithOptions(wasm, fuel, maxMemoryMiB, programArgs ?? [], signalsTraps);
 
         if (error is null)
             return 0;

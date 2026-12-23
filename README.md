@@ -33,6 +33,11 @@ Options:
 
 - `--fuel N` — fuel budget for the single `_start` call (default `1000000`);
 - `--max-memory-mib N` — linear memory ceiling (default `64`).
+- `--no-fuel` — disable fuel instrumentation for throughput benchmarks (use
+  explicit memory and process timeouts instead);
+- `--signals-traps` — opt into Wasmtime's signals-based trap handling. This is a
+  throughput option for compatible hosts; some native apphosts/hardware
+  shadow-stack configurations require the default explicit checks.
 
 Exit code is `0` on success and `1` when instantiation, execution, or a trap
 fails. `console_print` goes to stdout; `console_warning` and `console_error`

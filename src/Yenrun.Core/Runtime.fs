@@ -570,7 +570,7 @@ module Runtime =
     /// Runs one module with host console imports and resource limits.
     /// Returns None on success or Some(error message) on failure.
     let private runWithOption
-        (wasm: byte[] | null, fuel: int64, maxMemoryMiB: int, stdout: TextWriter, stderr: TextWriter, args: string array)
+        (wasm: byte[] | null, fuel: int64, maxMemoryMiB: int, stdout: TextWriter, stderr: TextWriter, args: string array, signalsTraps: bool)
         : string option =
         match wasm with
         | null -> Some "not a core WebAssembly module"
@@ -578,12 +578,12 @@ module Runtime =
         | wasm ->
             try
                 let config = new Config()
-                config.WithFuelConsumption(true) |> ignore
+                config.WithFuelConsumption(fuel >= 0L) |> ignore
 
                 // .NET 9+ apphosts opt into hardware shadow stacks (Intel CET) on
                 // Windows. Wasmtime signal-based trap recovery is incompatible with
                 // that and terminates the process; explicit checks are required.
-                config.WithSignalsBasedTraps(false) |> ignore
+                config.WithSignalsBasedTraps(signalsTraps) |> ignore
 
                 use engine = new Engine(config)
                 let module' = Module.FromBytes(engine, "program", ReadOnlySpan<byte>(wasm))
@@ -597,7 +597,8 @@ module Runtime =
                     Nullable<int64>()
                 )
 
-                store.Fuel <- uint64 fuel
+                if fuel >= 0L then
+                    store.Fuel <- uint64 fuel
 
                 use linker = new Linker(engine)
                 defineConsole store linker "console_print" (fun text -> stdout.WriteLine text)
@@ -655,7 +656,7 @@ module Runtime =
     let runWith
         (wasm: byte[] | null, fuel: int64, maxMemoryMiB: int, stdout: TextWriter, stderr: TextWriter)
         : string | null =
-        match runWithOption (wasm, fuel, maxMemoryMiB, stdout, stderr, [||]) with
+        match runWithOption (wasm, fuel, maxMemoryMiB, stdout, stderr, [||], false) with
         | Some error -> error
         | None -> null
 
@@ -663,7 +664,15 @@ module Runtime =
     let runWithArgs
         (wasm: byte[] | null, fuel: int64, maxMemoryMiB: int, stdout: TextWriter, stderr: TextWriter, args: string array)
         : string | null =
-        match runWithOption (wasm, fuel, maxMemoryMiB, stdout, stderr, args) with
+        match runWithOption (wasm, fuel, maxMemoryMiB, stdout, stderr, args, false) with
+        | Some error -> error
+        | None -> null
+
+    /// Throughput-oriented entry point: optional fuel and configurable traps.
+    let runArgsWithOptions
+        (wasm: byte[] | null, fuel: int64, maxMemoryMiB: int, args: string array, signalsTraps: bool)
+        : string | null =
+        match runWithOption (wasm, fuel, maxMemoryMiB, Console.Out, Console.Error, args, signalsTraps) with
         | Some error -> error
         | None -> null
 
