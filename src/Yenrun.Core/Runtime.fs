@@ -316,6 +316,12 @@ module Runtime =
 
         linker.DefineFunction(
             "env",
+            "os_monotonic_micros",
+            Func<int>(fun () -> int (min (int64 Int32.MaxValue) (elapsed.Elapsed.Ticks / 10L)))
+        )
+
+        linker.DefineFunction(
+            "env",
             "os_sleep_millis",
             Action<int>(fun milliseconds ->
                 if milliseconds < 0 then

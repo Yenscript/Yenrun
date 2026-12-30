@@ -72,7 +72,7 @@ timeout and memory ceiling. The harness records the host revision printed by
 `yenrun --version`, so results can be tied to a specific Yenrun build. The
 suite covers Yenscript, C#, F#, Java, Kotlin, Lua, Python, Ruby, JavaScript,
 PHP, VBScript, and PowerShell across recursive, loop, array, string, dispatch,
-collection, record, heap-sort, prime-sieve, and matrix workloads.
+collection, record, sort, prime-sieve, and matrix workloads.
 
 ## Build a module into an executable
 
@@ -177,7 +177,8 @@ A module must:
   eleven), and the `operating_system` callbacks `env.os_args_count`,
   `env.os_arg_length`, `env.os_arg_byte`, `env.os_env_length`, `env.os_env_byte`,
   `env.os_cwd_length`, `env.os_cwd_byte`, `env.os_chdir`, `env.os_now_seconds`,
-  `env.os_monotonic_millis`, `env.os_sleep_millis`, and `env.os_exit`;
+  `env.os_monotonic_millis`, `env.os_monotonic_micros`, `env.os_sleep_millis`, and
+  `env.os_exit`;
 - export `memory` and `_start() -> ()`.
 
 `_start` is invoked exactly once. The instance is discarded afterwards; Yenrun
