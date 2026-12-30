@@ -57,6 +57,23 @@ processing on Windows console output. Original input/output modes are restored
 when the module finishes, on traps, and on Ctrl+C, and a reset sequence is
 emitted when the host changed terminal state.
 
+## Benchmarking
+
+The cross-language [benchmark suite](https://github.com/Yenscript/benchmark)
+measures Yenscript through Yenrun in throughput mode:
+
+```sh
+yenrun run program.wasm --no-fuel --signals-traps --max-memory-mib 512
+```
+
+`--no-fuel` removes fuel-metering overhead and `--signals-traps` opts into
+Wasmtime's signal-based trap handling; the suite enforces its own process
+timeout and memory ceiling. The harness records the host revision printed by
+`yenrun --version`, so results can be tied to a specific Yenrun build. The
+suite covers Yenscript, C#, F#, Java, Kotlin, Lua, Python, Ruby, JavaScript,
+PHP, VBScript, and PowerShell across recursive, loop, array, string, dispatch,
+collection, record, heap-sort, prime-sieve, and matrix workloads.
+
 ## Build a module into an executable
 
 `yenrun build` appends a wasm module to a standalone host executable. The target
