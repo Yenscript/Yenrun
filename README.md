@@ -45,6 +45,13 @@ go to stderr with a `warning: ` / `error: ` prefix. `console_read` reads one
 line from standard input for `console:read()`. `console_beep` plays a tone via
 `Console.Beep` on Windows and falls back to a terminal bell elsewhere.
 
+`console_control` implements the interactive terminal commands. Raw mode and
+echo are applied through `termios` on Unix and the Windows Console API; raw mode
+keeps Ctrl+C as a process interrupt. `enableVt` enables virtual-terminal
+processing on Windows console output. Original input/output modes are restored
+when the module finishes, on traps, and on Ctrl+C, and a reset sequence is
+emitted when the host changed terminal state.
+
 ## Build a module into an executable
 
 `yenrun build` appends a wasm module to a standalone host executable. The target

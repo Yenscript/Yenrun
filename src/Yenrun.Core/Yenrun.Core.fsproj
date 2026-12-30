@@ -4,8 +4,10 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Wasmtime" Version="50.0.1" />
+    <Compile Include="AssemblyInfo.fs" />
     <Compile Include="Payload.fs" />
     <Compile Include="Aom.fs" />
+    <Compile Include="Terminal.fs" />
     <Compile Include="Runtime.fs" />
     <Compile Include="AomSession.fs" />
   </ItemGroup>

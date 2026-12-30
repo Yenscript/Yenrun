@@ -66,7 +66,12 @@ module Runtime =
 
         linker.DefineFunction("env", "console_write", callback)
 
-    let internal defineConsoleControl (linker: Linker) (stdin: TextReader) (stdout: TextWriter) =
+    let internal defineConsoleControl
+        (linker: Linker)
+        (stdin: TextReader)
+        (stdout: TextWriter)
+        (terminal: bool)
+        =
         let readKey () =
             try
                 if Console.IsInputRedirected then
@@ -119,10 +124,10 @@ module Runtime =
                         if Console.IsOutputRedirected then 24 else Console.WindowHeight
                     with _ -> 24
                 | 2 ->
-                    if Console.IsInputRedirected || Console.IsOutputRedirected then
-                        0
-                    else
+                    if terminal && Terminal.isTty () then
                         1
+                    else
+                        0
                 | 3 -> waitKey argument
                 | 4 -> pollKey ()
                 | 5 ->
@@ -133,17 +138,17 @@ module Runtime =
                     try
                         if Console.IsInputRedirected && stdin.Peek() = -1 then 1 else 0
                     with _ -> 1
-                | 7 -> 0
-                | 8 -> 0
+                | 7 ->
+                    if terminal && Terminal.setRawMode (argument <> 0) then 1 else 0
+                | 8 ->
+                    if terminal && Terminal.setEcho (argument <> 0) then 1 else 0
                 | 9 ->
                     stdout.Flush()
                     0
-                | 10 -> 0
+                | 10 ->
+                    if terminal && Terminal.enableVt () then 1 else 0
                 | 11 ->
-                    if Console.IsOutputRedirected then
-                        0
-                    else
-                        1
+                    if terminal && Terminal.supportsAnsi () then 1 else 0
                 | _ -> 0)
 
         linker.DefineFunction("env", "console_control", callback)
@@ -606,7 +611,7 @@ module Runtime =
                 defineConsole store linker "console_error" (fun text -> stderr.WriteLine("error: " + text))
                 defineConsoleRead linker readConsoleLine
                 defineConsoleWrite linker stdout
-                defineConsoleControl linker Console.In stdout
+                defineConsoleControl linker Console.In stdout (obj.ReferenceEquals(stdout, Console.Out))
                 defineConsoleBeep linker
                 defineConsoleColors linker stdout
                 defineRandomBits linker
@@ -642,6 +647,7 @@ module Runtime =
                         start.Invoke()
                     finally
                         aomHeap.EndCall(0) |> ignore
+                        Terminal.restore ()
 
                     None
             with
