@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Reflection;
 using System.Text;
 using Yenrun.Core;
 
@@ -92,9 +93,21 @@ info  print whether a file carries an embedded module and its size.
 
     private static int ShowVersion()
     {
-        var version = typeof(Program).Assembly.GetName().Version;
-        Console.WriteLine("yenrun " + (version is null ? "0.1.0" : version.ToString(3)));
+        Console.WriteLine("yenrun " + HostVersion());
         return 0;
+    }
+
+    public static string HostVersion()
+    {
+        var assembly = typeof(Program).Assembly;
+        var informational =
+            assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
+
+        if (!string.IsNullOrWhiteSpace(informational))
+            return informational;
+
+        var version = assembly.GetName().Version;
+        return version is null ? "0.1.0" : version.ToString(3);
     }
 
     private static int UnknownCommand(string command)

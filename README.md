@@ -23,6 +23,11 @@ dotnet build Yenrun.sln -c Release -warnaserror
 dotnet test Yenrun.sln -c Release --no-build
 ```
 
+`yenrun --version` prints the assembly informational version, including source
+revision metadata (`0.1.0+<commit>`), so host builds can be distinguished even
+while the semantic version remains `0.1.0`. The same build metadata is embedded
+in packed host executables.
+
 ## Run a module
 
 ```sh

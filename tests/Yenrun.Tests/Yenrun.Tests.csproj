@@ -9,6 +9,7 @@
     <PackageReference Include="xunit" Version="2.9.2" />
     <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2" PrivateAssets="all" />
     <ProjectReference Include="..\..\src\Yenrun.Core\Yenrun.Core.fsproj" />
+    <ProjectReference Include="..\..\src\Yenrun.Cli\Yenrun.Cli.csproj" />
     <None Update="fixtures\**\*" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>
