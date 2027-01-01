@@ -74,6 +74,12 @@ suite covers Yenscript, C#, F#, Java, Kotlin, Lua, Python, Ruby, JavaScript,
 PHP, VBScript, and PowerShell across recursive, loop, array, string, dispatch,
 collection, record, sort, prime-sieve, and matrix workloads.
 
+The host inspects `Module.Imports` and registers only the callbacks and helpers
+the module actually imports. Modules that use only `console_print` avoid the
+operating-system caches, host-compatibility callbacks and AOM heap allocation,
+which keeps short benchmark runs dominated by the workload rather than host
+setup.
+
 ## Build a module into an executable
 
 `yenrun build` appends a wasm module to a standalone host executable. The target

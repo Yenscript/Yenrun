@@ -612,48 +612,108 @@ module Runtime =
                     store.Fuel <- uint64 fuel
 
                 use linker = new Linker(engine)
-                defineConsole store linker "console_print" (fun text -> stdout.WriteLine text)
-                defineConsole store linker "console_warning" (fun text -> stderr.WriteLine("warning: " + text))
-                defineConsole store linker "console_error" (fun text -> stderr.WriteLine("error: " + text))
-                defineConsoleRead linker readConsoleLine
-                defineConsoleWrite linker stdout
-                defineConsoleControl linker Console.In stdout (obj.ReferenceEquals(stdout, Console.Out))
-                defineConsoleBeep linker
-                defineConsoleColors linker stdout
-                defineRandomBits linker
-                defineOs linker args
-                defineHostCompat linker stdout
-                let aomHeap = AomHeap(1_000_000)
-                let aomMemory = ref None
-                AomHost.defineImports linker aomHeap aomMemory
+                let imports =
+                    module'.Imports
+                    |> Seq.map (fun import -> import.ModuleName, import.Name)
+                    |> Set.ofSeq
+
+                let hasImport moduleName name = imports.Contains((moduleName, name))
+
+                let hasModule moduleName =
+                    imports |> Set.exists (fun (name, _) -> name = moduleName)
+
+                let defineIfPresent name action =
+                    if hasImport "env" name then
+                        action ()
+
+                defineIfPresent "console_print" (fun () ->
+                    defineConsole store linker "console_print" (fun text -> stdout.WriteLine text))
+
+                defineIfPresent "console_warning" (fun () ->
+                    defineConsole store linker "console_warning" (fun text -> stderr.WriteLine("warning: " + text)))
+
+                defineIfPresent "console_error" (fun () ->
+                    defineConsole store linker "console_error" (fun text -> stderr.WriteLine("error: " + text)))
+
+                defineIfPresent "console_read" (fun () -> defineConsoleRead linker readConsoleLine)
+                defineIfPresent "console_write" (fun () -> defineConsoleWrite linker stdout)
+
+                defineIfPresent "console_control" (fun () ->
+                    defineConsoleControl linker Console.In stdout (obj.ReferenceEquals(stdout, Console.Out)))
+
+                defineIfPresent "console_beep" (fun () -> defineConsoleBeep linker)
+
+                if
+                    [ "console_get_text_color"
+                      "console_get_background_color"
+                      "console_set_text_color"
+                      "console_set_background_color"
+                      "console_reset_color" ]
+                    |> List.exists (hasImport "env")
+                then
+                    defineConsoleColors linker stdout
+
+                defineIfPresent "random_bits" (fun () -> defineRandomBits linker)
+
+                if
+                    imports
+                    |> Set.exists (fun (name, importName) ->
+                        name = "env" && importName.StartsWith("os_", StringComparison.Ordinal))
+                then
+                    defineOs linker args
+
+                if hasModule "host" then
+                    defineHostCompat linker stdout
+
+                let aom =
+                    if hasModule "aom" then
+                        let heap = AomHeap(1_000_000)
+                        let memoryRef = ref None
+                        AomHost.defineImports linker heap memoryRef
+                        Some(heap, memoryRef)
+                    else
+                        None
 
                 let instance =
-                    aomHeap.BeginCall()
+                    match aom with
+                    | Some(heap, _) ->
+                        heap.BeginCall()
 
-                    try
-                        let value = linker.Instantiate(store, module')
-                        aomHeap.EndCall(0) |> ignore
-                        value
-                    with error ->
-                        aomHeap.EndCall(0) |> ignore
-                        reraise ()
+                        try
+                            let value = linker.Instantiate(store, module')
+                            heap.EndCall(0) |> ignore
+                            value
+                        with error ->
+                            heap.EndCall(0) |> ignore
+                            reraise ()
+                    | None -> linker.Instantiate(store, module')
 
-                match instance.GetMemory("memory") with
-                | null -> ()
-                | memory -> aomMemory.Value <- Some memory
+                match aom with
+                | Some(_, memoryRef) ->
+                    match instance.GetMemory("memory") with
+                    | null -> ()
+                    | memory -> memoryRef.Value <- Some memory
+                | None -> ()
 
                 let start = instance.GetAction("_start")
 
                 if isNull start then
                     Some "module has no _start export"
                 else
-                    aomHeap.BeginCall()
+                    match aom with
+                    | Some(heap, _) ->
+                        heap.BeginCall()
 
-                    try
-                        start.Invoke()
-                    finally
-                        aomHeap.EndCall(0) |> ignore
-                        Terminal.restore ()
+                        try
+                            start.Invoke()
+                        finally
+                            heap.EndCall(0) |> ignore
+                            Terminal.restore ()
+                    | None ->
+                        try
+                            start.Invoke()
+                        finally
+                            Terminal.restore ()
 
                     None
             with
