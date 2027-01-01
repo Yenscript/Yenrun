@@ -1,33 +1,39 @@
-# AOM: host-side object lifetime management
+# Host-side object manager: `aom` namespace
 
-AOM is Yenrun's optional host-side object manager. It is **not a garbage
-collector**: there is no mark/sweep, no tracing, no background collector, and no
-`collect` operation. Object lifetime is deterministic and is governed by
-reference counts, strong/weak fields, and host root sets. An object is destroyed
-immediately when its last strong reference is released.
+The `aom` namespace is Yenrun's optional host-side object manager. It is **not a
+garbage collector**: there is no mark/sweep, no tracing, no background
+collector, and no `collect` operation. Object lifetime is deterministic and is
+governed by reference counts, strong/weak fields, and host root sets. An object
+is destroyed immediately when its last strong reference is released.
 
-AOM is implemented in `Yenrun.Core` only. It does not require changes to the
-Yenscript language, compiler, or existing user source. Legacy modules keep their
-current linear-memory allocation behavior and remain compatible.
+This host object manager is separate from Yenscript's two deterministic
+memory-management modes: **AOM** (`@AutomaticOwnershipManagement;`) and **MOM**
+(`@ManualOwnershipManagement;`). The `aom` namespace is an orthogonal host ABI
+for explicitly managed host objects; using it does not create a third ownership
+mode. Modules that do not use the namespace keep their current linear-memory
+allocation behavior and remain compatible.
 
-## Is AOM automatic?
+## Is the host `aom` namespace automatic?
 
-**No. AOM is available in Yenrun, but a program opts in explicitly.**
+**No. The host `aom` namespace is available in Yenrun, but a program opts in
+explicitly by using `aom.*`.**
 
-- If a module does not use the `aom` namespace, it uses the legacy Yenscript
-  linear-memory allocator. Yenrun does not intercept `alloc`/`free`, convert the
-  module's strings/tables, or apply reference counting to them.
+- If a module does not use the `aom` namespace, it has no host-side objects.
+  Yenrun does not intercept `alloc`/`free`, convert the module's strings/tables,
+  or apply reference counting to them.
 - `aom` is a built-in namespace in the Yenscript compiler. No `.ysp` package or
   `using package` declaration is required. Yenrun still provides the host
   imports when a module actually uses the namespace.
-- Yenscript files that start with `@AutomaticOwnershipManagment;` automatically
-  manage ordinary `string` and `table<T>` values without importing AOM. The
-  built-in `aom` namespace then exposes `AomHandle` and uses compiler-generated
-  AOM ownership for `@managed` handles.
+- Yenscript files that start with `@AutomaticOwnershipManagement;` (AOM) manage
+  ordinary `string` and `table<T>` values without importing the host `aom`
+  namespace. The built-in `aom` namespace then exposes `AomHandle` and uses
+  compiler-generated AOM ownership for `@managed` handles. `@ManualOwnershipManagement;`
+  (MOM) is the default MOM mode.
 - AOM objects are separate host-side objects, not Yenscript `table<T>` or string
   values. Converting between them requires explicit ABI calls.
-- AOM is deterministic reference counting, not a garbage collector. Follow the
-  ownership rules below: handles returned by creation/read operations are owned;
+- This host object manager uses deterministic reference counting, not a garbage
+  collector. Follow the ownership rules below: handles returned by creation/read
+  operations are owned;
   store them in an object/array/root set or release them. Temporary handles are
   released when the exported call returns. Strong cycles trap; represent cycles
   with weak fields.
@@ -60,18 +66,18 @@ session.InvokeVoid("tick", [root]);
 roots.Remove(root);
 ```
 
-Before using AOM, check:
+Before using the host `aom` namespace, check:
 
 - Do not expect automatic GC or automatic conversion of Yenscript tables/strings.
-  Automatic ownership mode manages ordinary tables/strings in the Yenscript
-  runtime and `@managed` native handles through AOM imports.
+  AOM (`@AutomaticOwnershipManagement;`) manages ordinary tables/strings in the
+  Yenscript runtime and `@managed` native handles through the host `aom` imports.
 - Release or root every owned handle; do not use a handle after releasing it.
 - Do not keep a temporary handle after the exported call returns unless it was
   stored in a strong field/array or transferred into a root set.
 - Use weak fields for parent/back references; strong cycles are rejected.
 - Use `AomSession` when the host must control lifetimes across multiple calls.
 
-## Why this is not transparent for legacy modules
+## Why this is not transparent for existing modules
 
 The existing Yenscript ABI exports `alloc`/`free`, but generated code owns the
 allocator internally and exposes no root set, stack maps, or allocation hooks.
@@ -233,10 +239,10 @@ Consequences for module code:
 - A module cannot keep an owned reference alive forever without a host root;
   there is no implicit collector to discover unreachable handles.
 
-### Automatic ownership mode
+### AOM mode
 
-Yenscript files may start with `@AutomaticOwnershipManagment;` (or the
-`Management` spelling). Ordinary `string` and `table<T>` values are managed
+Yenscript files may start with `@AutomaticOwnershipManagement;` (AOM). Ordinary
+`string` and `table<T>` values are managed
 inside the generated Wasm runtime with reference-counted linear-memory headers;
 no AOM imports or package are needed for them. The compiler inserts the header
 operations and recursive table cleanup automatically.
@@ -325,14 +331,15 @@ AOM provides host root sets, which are the primitive a host uses to model them:
 ## Compatibility and limitations
 
 - Old WASM modules that do not import `aom` run unchanged through `Runtime.run`
-  and `yenrun run`/`pack`. Yenrun registers the AOM host definitions for the
-  linker, but modules that do not import `aom.*` never call them and are unaffected.
+  and `yenrun run`/`pack`. Yenrun registers the host AOM definitions lazily only
+  when a module imports them; modules that do not import `aom.*` are unaffected.
 - Modules compiled by Yenscript call the ABI through the built-in `aom`
   namespace; no package manifest or import is needed.
-- Existing Yenscript strings, tables, and JSON values allocated in linear memory
-  are **not** managed by AOM and still live until their owner frees them or the
-  instance is discarded. Transparently managing those objects would require
-  compiler/ABI changes and is deliberately out of scope.
+- The host `aom` namespace does not manage Yenscript strings, tables, or JSON
+  values allocated in linear memory; those follow the Yenscript ownership mode
+  (MOM or AOM). Host AOM objects are separate. Transparently managing linear-memory
+  objects through this host namespace would require compiler/ABI changes and is
+  deliberately out of scope.
 - AOM objects are host-side objects, not Yenscript `table<T>`/string descriptors;
   converting between them requires explicit ABI calls.
 - There are no finalizers, weak handles, or automatic strong-cycle collection.

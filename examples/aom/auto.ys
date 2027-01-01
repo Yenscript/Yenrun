@@ -1,4 +1,4 @@
-@AutomaticOwnershipManagment;
+@AutomaticOwnershipManagement;
 
 export fn makePair(): AomHandle {
     const root: AomHandle = aom:newObject();

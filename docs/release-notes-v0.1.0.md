@@ -14,7 +14,7 @@ WebAssembly modules.
   bundles for every platform contain the CLI for that platform plus host
   executables for all four targets, so cross-target packing works without a
   cross-compiler.
-- Built-in AOM host object manager with deterministic reference counting, weak
+- Built-in `aom` host object manager with deterministic reference counting, weak
   fields, host root sets, and `AomSession` for long-running hosts. AOM is
   opt-in and has no garbage collector.
 - Host compatibility imports for the M1 fixture suite (`external`, `objects`,
@@ -33,16 +33,18 @@ Yenrun's AOM ABI is exposed by the built-in `aom` namespace in the Yenscript
 compiler. No `aom.ysp`/`aom-auto.ysp` package or `using` declaration is needed:
 
 ```yenscript
-@AutomaticOwnershipManagment;
+@AutomaticOwnershipManagement;
 
 export fn makePair(): AomHandle {
     return aom:newObject();
 }
 ```
 
-Manual mode uses integer AOM handles; automatic mode uses `AomHandle` and the
-compiler inserts retain/release operations. `aom.*` host imports are emitted only
-for modules that actually use the namespace.
+MOM (`@ManualOwnershipManagement;`, the default) uses integer AOM handles; AOM
+(`@AutomaticOwnershipManagement;`) uses `AomHandle` and the compiler inserts
+retain/release operations. `aom.*` host imports are emitted only for modules that
+actually use the namespace. The host `aom` namespace is separate from these two
+Yenscript ownership modes.
 
 ## Requirements and compatibility
 

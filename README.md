@@ -205,13 +205,21 @@ decodes the UTF-8 string and prints `record: <text>` to stdout.
 `os:args()` and `os:exit(code)`. Packed executables pass command-line arguments to
 the embedded module, and `os:exit` terminates with the requested process code.
 
-## AOM: deterministic object management
+## Host-side object manager (`aom` namespace)
 
-Yenrun also provides **AOM**, an optional host-side object manager. AOM is
-**opt-in**: a module that does not import `aom.*` uses the ordinary Yenscript
-linear-memory allocator, and Yenrun does not automatically convert its strings,
-tables, or allocations. To use AOM, call the built-in `aom` namespace and follow
-its ownership rules. No package manifest or import is required:
+Yenrun also provides an optional host-side object manager exposed through the
+built-in `aom` namespace. It manages explicit host objects with deterministic
+reference counts; it is not a Yenscript memory-management mode. Yenscript has
+exactly two deterministic ownership modes: **AOM** (`@AutomaticOwnershipManagement;`,
+compiler-managed reference counting for ordinary strings, tables, and `@managed`
+handles) and **MOM** (`@ManualOwnershipManagement;`, manual ownership). The host
+`aom` namespace is orthogonal to that ownership choice and is only used by
+modules that reference `aom.*`.
+
+The host namespace is **opt-in**: a module that does not use `aom.*` does not
+create host objects, and Yenrun does not convert its strings, tables, or
+allocations. To use the host object manager, call the built-in `aom` namespace
+and follow its ownership rules. No package manifest or import is required:
 
 ```yenscript
 fn main() {
@@ -219,11 +227,13 @@ fn main() {
 }
 ```
 
-In `@AutomaticOwnershipManagment;` mode the same namespace returns `AomHandle`
-and the compiler inserts `retain`/`release`/`adopt`/`publish` automatically:
+In MOM (`@ManualOwnershipManagement;`, the default), `aom:newObject()` and the
+other host AOM calls use integer handles. In AOM (`@AutomaticOwnershipManagement;`)
+the same namespace returns `AomHandle` and the compiler inserts
+`retain`/`release`/`adopt`/`publish` automatically:
 
 ```yenscript
-@AutomaticOwnershipManagment;
+@AutomaticOwnershipManagement;
 
 export fn makePair(): AomHandle {
     return aom:newObject();
@@ -233,22 +243,22 @@ export fn makePair(): AomHandle {
 The runtime ABI is hosted by Yenrun itself; no extra shared library is needed.
 `aom` host imports are emitted only for modules that use the built-in namespace.
 
-Yenscript modules can opt into compiler-generated ownership with
-`@AutomaticOwnershipManagment;`. Ordinary strings and tables are managed without
-importing AOM; `@managed` native handle types additionally use Yenrun AOM
-imports (`retain`/`release`/`adopt`/`publish`). It is still deterministic
-reference counting without GC.
+Yenscript modules select AOM with `@AutomaticOwnershipManagement;`. Ordinary
+strings and tables are managed by the compiler without importing the host `aom`
+namespace; `@managed` native handle types additionally use Yenrun's `aom` imports
+(`retain`/`release`/`adopt`/`publish`). Both Yenscript ownership modes and this
+host object manager are deterministic; none uses a GC.
 
-AOM is *not a garbage collector*: there is no tracing, mark/sweep, or background
-collection. Objects are destroyed immediately when their last strong reference
-is released; slots are reused; strong cycles are rejected and cyclic graphs use
-weak fields. Host root sets cover event-handler and coroutine-style lifetimes.
-`yenrun run` executes `_start` once and has no host root API; long-running hosts
-use `AomSession`.
+This host object manager is *not a garbage collector*: there is no tracing,
+mark/sweep, or background collection. Objects are destroyed immediately when
+their last strong reference is released; slots are reused; strong cycles are
+rejected and cyclic graphs use weak fields. Host root sets cover event-handler
+and coroutine-style lifetimes. `yenrun run` executes `_start` once and has no
+host root API; long-running hosts use `AomSession`.
 
-The ABI is exposed through `aom.*` imports and the Yenscript compiler now
-provides the built-in namespace. Legacy modules do not import it and run
-unchanged. See [docs/aom.md](docs/aom.md) for the quick-start checklist, ABI,
+The ABI is exposed through `aom.*` imports and the Yenscript compiler provides
+the built-in namespace. Modules that do not import it run unchanged. See
+[docs/aom.md](docs/aom.md) for the quick-start checklist, ABI,
 ownership rules, limitations, and tests. The test module is compiled from
 `examples/aom/main.ys`; `examples/aom/auto.ys` demonstrates `AomHandle`.
 
