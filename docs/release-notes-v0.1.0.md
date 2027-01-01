@@ -29,8 +29,9 @@ WebAssembly modules.
 
 ## Yenscript integration
 
-Yenrun's AOM ABI is exposed by the built-in `aom` namespace in the Yenscript
-compiler. No `aom.ysp`/`aom-auto.ysp` package or `using` declaration is needed:
+Yenrun's host object-manager ABI is exposed through the built-in `mom` (MOM,
+integer handles) and `aom` (AOM, `AomHandle`) namespaces in the Yenscript
+compiler. No `aom.ysp`/`mom.ysp` package or `using` declaration is needed:
 
 ```yenscript
 @AutomaticOwnershipManagement;
@@ -40,11 +41,11 @@ export fn makePair(): AomHandle {
 }
 ```
 
-MOM (`@ManualOwnershipManagement;`, the default) uses integer AOM handles; AOM
-(`@AutomaticOwnershipManagement;`) uses `AomHandle` and the compiler inserts
-retain/release operations. `aom.*` host imports are emitted only for modules that
-actually use the namespace. The host `aom` namespace is separate from these two
-Yenscript ownership modes.
+MOM (`@ManualOwnershipManagement;`, the default) uses `mom:newObject()` and
+integer handles; AOM (`@AutomaticOwnershipManagement;`) uses `aom:newObject()`,
+`AomHandle`, and compiler-inserted retain/release operations. Host `aom.*`
+imports are emitted only for modules that use a handle namespace. The host
+module `aom` is separate from these two Yenscript ownership modes.
 
 ## Requirements and compatibility
 

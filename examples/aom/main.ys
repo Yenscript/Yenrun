@@ -1,26 +1,26 @@
 export fn makeCycle(): int {
-    const first: int = aom:newObject();
-    const second: int = aom:newChildWithWeak(first, 0, first, 0);
+    const first: int = mom:newObject();
+    const second: int = mom:newChildWithWeak(first, 0, first, 0);
     return first;
 }
 
 export fn makeGreeting(): int {
-    return aom:newString("hello");
+    return mom:newString("hello");
 }
 
 export fn buildTable(): int {
-    const table: int = aom:newArray();
-    const first: int = aom:newObject();
-    const second: int = aom:newObject();
-    aom:setField(first, 0, second);
-    aom:arrayPush(table, first);
-    aom:arrayPush(table, second);
+    const table: int = mom:newArray();
+    const first: int = mom:newObject();
+    const second: int = mom:newObject();
+    mom:setField(first, 0, second);
+    mom:arrayPush(table, first);
+    mom:arrayPush(table, second);
     return table;
 }
 
 export fn step(root: int): int {
-    const first: int = aom:newChild(root, 0);
-    const second: int = aom:newChildWithWeak(first, 0, first, 0);
+    const first: int = mom:newChild(root, 0);
+    const second: int = mom:newChildWithWeak(first, 0, first, 0);
     return first;
 }
 
@@ -36,28 +36,28 @@ export fn batchStep(root: int): int {
     commands:Set(10, -1);
     commands:Set(11, 0);
     commands:Set(12, -1);
-    const executed: int = aom:batch(commands);
+    const executed: int = mom:batch(commands);
     return commands:Get(13);
 }
 
 export fn linkedStep(root: int): int {
-    return aom:newLinkedChild(root, 0, 0, 0);
+    return mom:newLinkedChild(root, 0, 0, 0);
 }
 
 export fn linkedStepVoid(root: int) {
-    aom:newLinkedChildVoid(root, 0, 0, 0);
+    mom:newLinkedChildVoid(root, 0, 0, 0);
 }
 
 export fn stringLength(value: int): int {
-    return aom:stringLength(value);
+    return mom:stringLength(value);
 }
 
 export fn arrayLength(value: int): int {
-    return aom:arrayLength(value);
+    return mom:arrayLength(value);
 }
 
 export fn kindOf(value: int): int {
-    return aom:kind(value);
+    return mom:kind(value);
 }
 
 fn main() {}
