@@ -4,6 +4,11 @@
     <AssemblyName>yenrun</AssemblyName>
     <RootNamespace>Yenrun.Cli</RootNamespace>
     <ImplicitUsings>enable</ImplicitUsings>
+    <PublishTrimmed>true</PublishTrimmed>
+    <!-- Trimming is covered by the runtime fixture suite. FSharp.Core emits
+         IL2040 for metadata resources it does not embed, and Wasmtime reports
+         a reflection-analysis summary; suppress those known warnings. -->
+    <NoWarn>$(NoWarn);IL2040;IL2104</NoWarn>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\Yenrun.Core\Yenrun.Core.fsproj" />

@@ -51,6 +51,7 @@ def publish_host(rid: str, hosts_dir: Path) -> Path:
             "true",
             "-p:PublishSingleFile=true",
             "-p:IncludeNativeLibrariesForSelfExtract=true",
+            "-p:PublishTrimmed=true",
             "-p:DebugType=None",
             "-p:DebugSymbols=false",
             "-warnaserror",

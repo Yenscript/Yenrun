@@ -153,8 +153,10 @@ Each bundle contains the `yenrun` CLI for that platform, `LICENSE`, `README.md`,
 and `hosts/win-x64`, `hosts/linux-x64`, `hosts/osx-x64`, and `hosts/osx-arm64`.
 Thus the Windows bundle can build Linux and macOS executables, the Linux bundle
 can build Windows and macOS executables, and the macOS bundle can build Windows
-and Linux executables. The generated hosts use the .NET single-file
-self-contained runtime; they do not require .NET on the target machine.
+and Linux executables. The generated hosts use the trimmed .NET single-file
+self-contained runtime; they do not require .NET on the target machine. The
+native Wasmtime engine is the largest remaining component of the published
+executable.
 
 ## Payload format
 
